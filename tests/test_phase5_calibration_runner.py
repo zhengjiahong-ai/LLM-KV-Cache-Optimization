@@ -270,7 +270,9 @@ def _install_fake_vllm(monkeypatch, *, version: str):
 
 
 def test_official_engine_uses_frozen_runtime_and_continuum_policy(monkeypatch) -> None:
-    captured = _install_fake_vllm(monkeypatch, version="0.1.dev9+g316a58794")
+    captured = _install_fake_vllm(
+        monkeypatch, version="0.1.dev9+g316a58794.precompiled"
+    )
     result = create_calibration_asyncllm({"system_id": "CONTINUUM_OFFICIAL"})
     assert result.output_handler is None
     assert captured["scheduling_policy"] == "continuum"
