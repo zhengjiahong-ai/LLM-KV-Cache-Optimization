@@ -302,22 +302,31 @@ def create_calibration_asyncllm(run_contract: Mapping[str, object]) -> AsyncLLMP
     from vllm.engine.arg_utils import AsyncEngineArgs  # type: ignore[import-not-found]
     from vllm.v1.engine.async_llm import AsyncLLM  # type: ignore[import-not-found]
 
-    if vllm.__version__ != "0.27.1":
-        raise CalibrationRunnerError("Calibration vLLM version differs")
+    system_id = str(run_contract.get("system_id"))
+    if system_id == "CONTINUUM_OFFICIAL":
+        if vllm.__version__ != "0.1.dev9+g316a58794":
+            raise CalibrationRunnerError("Official Continuum vLLM version differs")
+    elif vllm.__version__ != "0.27.1":
+        raise CalibrationRunnerError("project Calibration vLLM version differs")
     model = "Qwen/Qwen2.5-Coder-1.5B-Instruct"
     revision = "d18ecad881a290f0c792f1c2b5dbee1820d4a424"
+    engine_options: dict[str, object] = {
+        "model": model,
+        "tokenizer": model,
+        "revision": revision,
+        "tokenizer_revision": revision,
+        "max_model_len": 32768,
+        "max_num_seqs": 4,
+        "max_num_batched_tokens": 8192,
+        "block_size": 16,
+        "num_gpu_blocks_override": 2048,
+        "enable_prefix_caching": True,
+        "disable_log_stats": False,
+    }
+    if system_id == "CONTINUUM_OFFICIAL":
+        engine_options["scheduling_policy"] = "continuum"
     engine_args = AsyncEngineArgs(
-        model=model,
-        tokenizer=model,
-        revision=revision,
-        tokenizer_revision=revision,
-        max_model_len=32768,
-        max_num_seqs=4,
-        max_num_batched_tokens=8192,
-        block_size=16,
-        num_gpu_blocks_override=2048,
-        enable_prefix_caching=True,
-        disable_log_stats=False,
+        **engine_options,
     )
     engine = AsyncLLM.from_engine_args(engine_args, start_engine_loop=False)
     if getattr(engine, "output_handler", None) is not None:

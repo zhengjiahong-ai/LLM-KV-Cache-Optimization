@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -9,6 +10,7 @@ from kvopt.workload.phase2b_fidelity_runner import RequestCompletion, RequestHan
 from kvopt.workload.phase5_calibration_runner import (
     CalibrationRequestInput,
     CalibrationRunnerError,
+    create_calibration_asyncllm,
     execute_calibration_replay,
     install_official_calibration_runtime,
     install_project_calibration_runtime,
@@ -237,3 +239,51 @@ def test_official_runtime_uses_observation_only_utility_rpc(monkeypatch) -> None
     assert calls[0][0] == "kvopt_phase5_official_install"
     assert asyncio.run(runtime.export_evidence())["engine_core_pid"] == 7
     assert asyncio.run(official_timer_sink()({}))["policy_input"] is False
+
+
+def _install_fake_vllm(monkeypatch, *, version: str):
+    captured = {}
+    vllm = ModuleType("vllm")
+    vllm.__version__ = version
+    engine = ModuleType("vllm.engine")
+    arg_utils = ModuleType("vllm.engine.arg_utils")
+    async_llm_module = ModuleType("vllm.v1.engine.async_llm")
+
+    class AsyncEngineArgs:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    class AsyncLLM:
+        @classmethod
+        def from_engine_args(cls, _args, *, start_engine_loop):
+            assert start_engine_loop is False
+            return SimpleNamespace(output_handler=None)
+
+    arg_utils.AsyncEngineArgs = AsyncEngineArgs
+    async_llm_module.AsyncLLM = AsyncLLM
+    monkeypatch.setitem(sys.modules, "vllm", vllm)
+    monkeypatch.setitem(sys.modules, "vllm.engine", engine)
+    monkeypatch.setitem(sys.modules, "vllm.engine.arg_utils", arg_utils)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.async_llm", async_llm_module)
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+    return captured
+
+
+def test_official_engine_uses_frozen_runtime_and_continuum_policy(monkeypatch) -> None:
+    captured = _install_fake_vllm(monkeypatch, version="0.1.dev9+g316a58794")
+    result = create_calibration_asyncllm({"system_id": "CONTINUUM_OFFICIAL"})
+    assert result.output_handler is None
+    assert captured["scheduling_policy"] == "continuum"
+
+
+def test_project_engine_keeps_pinned_runtime_without_official_policy(monkeypatch) -> None:
+    captured = _install_fake_vllm(monkeypatch, version="0.27.1")
+    result = create_calibration_asyncllm({"system_id": "NATIVE"})
+    assert result.output_handler is None
+    assert "scheduling_policy" not in captured
+
+
+def test_official_engine_rejects_project_vllm(monkeypatch) -> None:
+    _install_fake_vllm(monkeypatch, version="0.27.1")
+    with pytest.raises(CalibrationRunnerError, match="Official Continuum"):
+        create_calibration_asyncllm({"system_id": "CONTINUUM_OFFICIAL"})
