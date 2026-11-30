@@ -29,7 +29,10 @@ does not contain third-party trace bodies or derived token arrays.
    foundation. A3 retains the accepted P5E-A-01 Native evidence binding.
 4. Official Continuum is pinned to upstream revision
    `316a58794a6ff86b216e579b74fd56ed0c5a911f`; its observation-only plugin does
-   not install project policies.
+   not install project policies. Its CUDA extensions are built from that frozen
+   source against Torch `2.8.0+cu128` with the CUDA 12.4 compiler; the accepted
+   distribution identity is `0.1.dev9+g316a58794.cu124`. The incompatible
+   generic-nightly `.precompiled` build is rejected fail closed.
 5. Controller timer commands contain only identities already observed at the
    predecessor terminal boundary and the remaining delay to the frozen
    absolute successor arrival. EngineCore samples the armed timestamp in its
@@ -77,6 +80,14 @@ No A0/A1/A3 coordinator is used as a fallback. No timer is synthesized
 from a future request or future outcome. The exact DVA selector is wired and
 CPU-validated, but the 72-run Calibration must not start until the exact runner
 is implemented against the now-resolved 1.5B identity.
+
+The private Official source-build review archive is bound by SHA-256
+`e574daaef5faea57491d5810532c9b1accd8bdaf20a815f1491797fdb67f740e`.
+The rebuilt `vllm/_C.abi3.so` SHA-256 is
+`0b6141b71e35b62f9c497271572929d868526c56aa9ba469d7d88d5474dff90c`.
+Import, dynamic-link and a CUDA tensor probe pass. These checks establish the
+environment identity only; they are not a Calibration result or a replacement
+execution authorization.
 
 ## Execution boundaries
 

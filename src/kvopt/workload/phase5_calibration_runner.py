@@ -308,7 +308,7 @@ def create_calibration_asyncllm(run_contract: Mapping[str, object]) -> AsyncLLMP
         if (
             vllm.__version__ != "0.1.dev9+g316a58794"
             or importlib.metadata.version("vllm")
-            != "0.1.dev9+g316a58794.precompiled"
+            != "0.1.dev9+g316a58794.cu124"
         ):
             raise CalibrationRunnerError("Official Continuum vLLM version differs")
     elif vllm.__version__ != "0.27.1":

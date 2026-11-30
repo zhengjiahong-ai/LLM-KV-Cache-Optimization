@@ -273,7 +273,7 @@ def test_official_engine_uses_frozen_runtime_and_continuum_policy(monkeypatch) -
     captured = _install_fake_vllm(monkeypatch, version="0.1.dev9+g316a58794")
     monkeypatch.setattr(
         "kvopt.workload.phase5_calibration_runner.importlib.metadata.version",
-        lambda name: "0.1.dev9+g316a58794.precompiled" if name == "vllm" else "",
+        lambda name: "0.1.dev9+g316a58794.cu124" if name == "vllm" else "",
     )
     result = create_calibration_asyncllm({"system_id": "CONTINUUM_OFFICIAL"})
     assert result.output_handler is None
@@ -293,11 +293,23 @@ def test_official_engine_rejects_project_vllm(monkeypatch) -> None:
         create_calibration_asyncllm({"system_id": "CONTINUUM_OFFICIAL"})
 
 
-def test_official_engine_rejects_non_precompiled_distribution(monkeypatch) -> None:
+def test_official_engine_rejects_non_source_built_distribution(monkeypatch) -> None:
     _install_fake_vllm(monkeypatch, version="0.1.dev9+g316a58794")
     monkeypatch.setattr(
         "kvopt.workload.phase5_calibration_runner.importlib.metadata.version",
         lambda _name: "0.1.dev9+g316a58794",
+    )
+    with pytest.raises(CalibrationRunnerError, match="Official Continuum"):
+        create_calibration_asyncllm({"system_id": "CONTINUUM_OFFICIAL"})
+
+
+def test_official_engine_rejects_incompatible_precompiled_distribution(
+    monkeypatch,
+) -> None:
+    _install_fake_vllm(monkeypatch, version="0.1.dev9+g316a58794")
+    monkeypatch.setattr(
+        "kvopt.workload.phase5_calibration_runner.importlib.metadata.version",
+        lambda _name: "0.1.dev9+g316a58794.precompiled",
     )
     with pytest.raises(CalibrationRunnerError, match="Official Continuum"):
         create_calibration_asyncllm({"system_id": "CONTINUUM_OFFICIAL"})
