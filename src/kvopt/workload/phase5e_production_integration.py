@@ -1269,9 +1269,7 @@ class Phase5EProductionIntegration:
             "candidate_program_session_by_id": {
                 candidate_id: {
                     "program_id": row.program_id.value,
-                    "session_id": self._controller_timers[row.program_id.value][
-                        "session_id"
-                    ],
+                    "session_id": self._session_by_program[row.program_id.value],
                 }
                 for candidate_id, row in zip(candidate_ids, entries, strict=True)
             },
@@ -1292,26 +1290,50 @@ class Phase5EProductionIntegration:
         if context is None:
             raise Phase5EProductionIntegrationError("DVA timer context is unavailable")
         observed = decision_timestamp
-        legal = {
-            dva_entry_candidate_id(key): key.program_id.value
-            for key in context["legal_candidate_keys"]
+        legal_keys = tuple(context["legal_candidate_keys"])
+        by_key = {
+            RetentionEntryKey(row.program_id, row.prefix_id): row
+            for row in self._manager.planning_snapshots()
         }
-        followups = {
-            candidate_id: {
-                **timer,
-                "active": True,
+        followups: dict[str, dict[str, object]] = {}
+        for key in legal_keys:
+            candidate_id = dva_entry_candidate_id(key)
+            program_id = key.program_id.value
+            timer = self._controller_timers.get(program_id)
+            if timer is not None and float(timer["expires_at_timestamp"]) >= observed:
+                followups[candidate_id] = {
+                    **timer,
+                    "active": True,
+                    "observed_at_timestamp": observed,
+                    "pending_tool_gap_seconds": float(timer["expires_at_timestamp"])
+                    - decision_timestamp,
+                    "registry_observation": "ACTIVE_CONTROLLER_ARMED_TIMER",
+                }
+                continue
+            entry = by_key[key]
+            if timer is None:
+                chain_id = f"entry-lineage:{candidate_id}"
+                established = float(entry.ttl_decision.ttl_input.decision_timestamp)
+                inactive_reason = "NO_CONTROLLER_TIMER_ARMED"
+            else:
+                chain_id = str(timer["chain_id"])
+                established = float(timer["armed_at_timestamp"])
+                inactive_reason = "CONTROLLER_TIMER_EXPIRED"
+            followups[candidate_id] = {
+                "chain_id": chain_id,
+                "program_id": program_id,
+                "session_id": self._session_by_program[program_id],
+                "active": False,
+                "pending_tool_gap_seconds": None,
+                "pending_tool_gap_source": None,
                 "observed_at_timestamp": observed,
-                "pending_tool_gap_seconds": float(timer["expires_at_timestamp"])
-                - decision_timestamp,
+                "chain_established_at_timestamp": established,
+                "registry_observation": inactive_reason,
             }
-            for candidate_id, program_id in legal.items()
-            if (timer := self._controller_timers.get(program_id)) is not None
-            and float(timer["expires_at_timestamp"]) >= observed
-        }
         return {
             "engine_core_identity": identity,
             "observed_at_timestamp": observed,
-            "source": "CONTROLLER_ARMED_TIMER",
+            "source": "LIVE_CONTROLLER_TIMER_REGISTRY",
             "followups": followups,
         }
 

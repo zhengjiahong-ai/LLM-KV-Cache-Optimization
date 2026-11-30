@@ -119,6 +119,7 @@ class DVAERNativeDecisionProvider:
                 "LIVE_VLLM_BLOCK_POOL",
                 "LIVE_RETENTION_MANAGER",
                 "CONTROLLER_ARMED_TIMER",
+                "LIVE_CONTROLLER_TIMER_REGISTRY",
             }:
                 raise DVAERNativeProviderError(f"{label} evidence source is not live")
 
@@ -177,19 +178,41 @@ class DVAERNativeDecisionProvider:
                 "program_id"
             ) or timer_session != expected_identity.get("session_id"):
                 raise DVAERNativeProviderError("controller timer Program/Session identity mismatch")
-            armed = _number(timer.get("armed_at_timestamp"), "timer armed timestamp")
             observed = _number(timer.get("observed_at_timestamp"), "timer observation timestamp")
-            expires = _number(timer.get("expires_at_timestamp"), "timer expiry timestamp")
-            remaining = _number(timer.get("pending_tool_gap_seconds"), "pending tool gap")
-            if armed > observed or observed > decision_time or expires < decision_time:
-                raise DVAERNativeProviderError("controller timer time order is invalid")
-            if not math.isclose(remaining, expires - decision_time):
-                raise DVAERNativeProviderError(
-                    "pending tool gap differs from the armed timer deadline"
+            if observed > decision_time:
+                raise DVAERNativeProviderError("controller observation is after the decision")
+            active = timer.get("active")
+            if not isinstance(active, bool):
+                raise DVAERNativeProviderError("controller follow-up activity is not observable")
+            if active:
+                armed = _number(timer.get("armed_at_timestamp"), "timer armed timestamp")
+                expires = _number(timer.get("expires_at_timestamp"), "timer expiry timestamp")
+                remaining = _number(timer.get("pending_tool_gap_seconds"), "pending tool gap")
+                if armed > observed or expires < decision_time:
+                    raise DVAERNativeProviderError("controller timer time order is invalid")
+                if not math.isclose(remaining, expires - decision_time):
+                    raise DVAERNativeProviderError(
+                        "pending tool gap differs from the armed timer deadline"
+                    )
+                if timer.get("pending_tool_gap_source") != "CONTROLLER_ARMED_TIMER":
+                    raise DVAERNativeProviderError("follow-up timer is not controller-armed")
+                timer["chain_established_at_timestamp"] = armed
+            else:
+                established = _number(
+                    timer.get("chain_established_at_timestamp"),
+                    "inactive chain establishment timestamp",
                 )
-            if timer.get("pending_tool_gap_source") != "CONTROLLER_ARMED_TIMER":
-                raise DVAERNativeProviderError("follow-up timer is not controller-armed")
-            timer["chain_established_at_timestamp"] = armed
+                if established > observed:
+                    raise DVAERNativeProviderError(
+                        "inactive chain was established after its observation"
+                    )
+                if (
+                    timer.get("pending_tool_gap_seconds") is not None
+                    or timer.get("pending_tool_gap_source") is not None
+                ):
+                    raise DVAERNativeProviderError(
+                        "inactive follow-up carries a pending timer"
+                    )
             timer["chain_id"] = chain_id
             normalized_timers[str(candidate_id)] = timer
 

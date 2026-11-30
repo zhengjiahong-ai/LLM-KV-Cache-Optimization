@@ -484,7 +484,13 @@ def test_dva_runtime_distinguishes_multiple_entries_from_one_program() -> None:
         RetentionEntryKey(ProgramIdentity("program-1"), PrefixIdentity("prefix-2")),
     )
     entries = tuple(
-        SimpleNamespace(program_id=key.program_id, prefix_id=key.prefix_id)
+        SimpleNamespace(
+            program_id=key.program_id,
+            prefix_id=key.prefix_id,
+            ttl_decision=SimpleNamespace(
+                ttl_input=SimpleNamespace(decision_timestamp=3.0)
+            ),
+        )
         for key in keys
     )
     integration._manager = SimpleNamespace(planning_snapshots=lambda: entries)
@@ -494,6 +500,7 @@ def test_dva_runtime_distinguishes_multiple_entries_from_one_program() -> None:
         "decision_timestamp": 5.0,
     }
     integration._decision_program_session = ("program-1", "session-1")
+    integration._session_by_program = {"program-1": "session-1"}
     integration._controller_timers = {
         "program-1": {
             "chain_id": "chain-1",
@@ -516,6 +523,15 @@ def test_dva_runtime_distinguishes_multiple_entries_from_one_program() -> None:
     }
     assert set(integration._read_timers("core-1", 5.0)["followups"]) == set(
         candidate_ids
+    )
+
+    integration._controller_timers.clear()
+    inactive = integration._read_timers("core-1", 5.0)["followups"]
+    assert set(inactive) == set(candidate_ids)
+    assert all(row["active"] is False for row in inactive.values())
+    assert all(
+        row["registry_observation"] == "NO_CONTROLLER_TIMER_ARMED"
+        for row in inactive.values()
     )
 
 

@@ -129,6 +129,45 @@ def test_live_provider_supplies_decision_time_to_runtime_timer_reader() -> None:
     assert observed == [10.0]
 
 
+def test_live_provider_accepts_explicit_inactive_registry_observation() -> None:
+    pool, candidates, timers = _state()
+    timers["source"] = "LIVE_CONTROLLER_TIMER_REGISTRY"
+    timers["followups"]["a"] = {
+        "chain_id": "entry-lineage:a",
+        "program_id": "p-a",
+        "session_id": "s-a",
+        "active": False,
+        "pending_tool_gap_seconds": None,
+        "pending_tool_gap_source": None,
+        "observed_at_timestamp": 10.0,
+        "chain_established_at_timestamp": 8.0,
+        "registry_observation": "NO_CONTROLLER_TIMER_ARMED",
+    }
+
+    snapshot = _build(_provider(pool, candidates, timers))
+    followup = snapshot.candidate_features_by_algorithm["DVA_ER_V1"]["followups"]["a"]
+    assert followup["active"] is False
+    assert followup["pending_tool_gap_seconds"] is None
+
+
+def test_live_provider_rejects_inactive_observation_with_timer_gap() -> None:
+    pool, candidates, timers = _state()
+    timers["source"] = "LIVE_CONTROLLER_TIMER_REGISTRY"
+    timers["followups"]["a"] = {
+        "chain_id": "entry-lineage:a",
+        "program_id": "p-a",
+        "session_id": "s-a",
+        "active": False,
+        "pending_tool_gap_seconds": 1.0,
+        "pending_tool_gap_source": None,
+        "observed_at_timestamp": 10.0,
+        "chain_established_at_timestamp": 8.0,
+    }
+
+    with pytest.raises(DVAERNativeProviderError, match="inactive follow-up"):
+        _build(_provider(pool, candidates, timers))
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
