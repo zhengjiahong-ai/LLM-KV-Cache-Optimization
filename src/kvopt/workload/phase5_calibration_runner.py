@@ -232,6 +232,7 @@ async def install_official_calibration_runtime(
         vllm_version="0.27.1",
         run_epoch_monotonic=run_epoch_monotonic,
         clock=clock,
+        collector_request_id_fallback_to_external=True,
     )
     client = resolve_async_utility_client(engine)
     value = await client.call_utility_async(

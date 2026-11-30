@@ -126,6 +126,7 @@ def test_calibration_replay_rejects_request_set_drift() -> None:
 
 def test_project_runtime_installs_exact_engine_core_contract(monkeypatch) -> None:
     calls = []
+    adapter_kwargs = {}
 
     class Bridge:
         def __init__(self, client):
@@ -150,7 +151,7 @@ def test_project_runtime_installs_exact_engine_core_contract(monkeypatch) -> Non
 
     monkeypatch.setattr(
         "kvopt.workload.phase5_calibration_runner.AsyncLLMNativeAdapter",
-        lambda **_kwargs: SimpleNamespace(),
+        lambda **kwargs: adapter_kwargs.update(kwargs) or SimpleNamespace(),
     )
     monkeypatch.setattr(
         "kvopt.workload.phase5_calibration_runner.resolve_async_utility_client",
@@ -183,6 +184,7 @@ def test_project_runtime_installs_exact_engine_core_contract(monkeypatch) -> Non
     assert calls[0]["schema_version"] == "phase5.calibration_engine_core_install.v1"
     assert calls[0]["all_logical_request_ids"] == ["program-1:turn:1"]
     assert calls[0]["session_by_program"] == {"program-1": "session-1"}
+    assert adapter_kwargs.get("collector_request_id_fallback_to_external") is None
     result = asyncio.run(project_timer_sink(runtime)({"candidate_id": "program-1"}))
     assert result == {"status": "PASS"}
     assert calls[1][0] == "CONTROLLER_ARM_TIMER"
@@ -202,6 +204,7 @@ def test_project_runtime_rejects_official_arm() -> None:
 
 def test_official_runtime_uses_observation_only_utility_rpc(monkeypatch) -> None:
     calls = []
+    adapter_kwargs = {}
 
     class Client:
         async def call_utility_async(self, method, *args):
@@ -220,7 +223,7 @@ def test_official_runtime_uses_observation_only_utility_rpc(monkeypatch) -> None
     client = Client()
     monkeypatch.setattr(
         "kvopt.workload.phase5_calibration_runner.AsyncLLMNativeAdapter",
-        lambda **_kwargs: SimpleNamespace(),
+        lambda **kwargs: adapter_kwargs.update(kwargs) or SimpleNamespace(),
     )
     monkeypatch.setattr(
         "kvopt.workload.phase5_calibration_runner.resolve_async_utility_client",
@@ -239,6 +242,7 @@ def test_official_runtime_uses_observation_only_utility_rpc(monkeypatch) -> None
         )
     )
     assert calls[0][0] == "kvopt_phase5_official_install"
+    assert adapter_kwargs["collector_request_id_fallback_to_external"] is True
     assert asyncio.run(runtime.export_evidence())["engine_core_pid"] == 7
     assert asyncio.run(official_timer_sink()({}))["policy_input"] is False
 

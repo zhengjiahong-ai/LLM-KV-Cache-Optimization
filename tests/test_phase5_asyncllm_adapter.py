@@ -141,6 +141,7 @@ class _AsyncLLM:
         self.fail_before_registration = False
         self.emit_terminal_before_add_returns = False
         self.fixed_internal_id: str | None = None
+        self.collector_exposes_request_id = True
         self.output_handler_captured_proxy = False
         self.output_handler_exited = False
 
@@ -158,6 +159,8 @@ class _AsyncLLM:
             raise self.add_failure
         internal_id = self.fixed_internal_id or f"{request_id}-random-7f3a"
         collector = _Collector(internal_id)
+        if not self.collector_exposes_request_id:
+            del collector.request_id
         self.collectors[internal_id] = collector
         self.external_to_internal[request_id] = internal_id
         self.internal_to_external[internal_id] = request_id
@@ -302,6 +305,44 @@ def test_randomized_internal_id_is_bound_to_external_and_logical_id() -> None:
         await adapter.shutdown()
         await engine.close()
         assert engine.output_handler_exited is True
+
+    asyncio.run(scenario())
+
+
+def test_official_collector_without_request_id_uses_explicit_external_fallback(
+) -> None:
+    async def scenario() -> None:
+        engine = _AsyncLLM()
+        engine.fixed_internal_id = "external:r1"
+        engine.collector_exposes_request_id = False
+        adapter = AsyncLLMNativeAdapter(
+            engine=engine,
+            vllm_version=PINNED_VLLM_VERSION,
+            run_epoch_monotonic=100.0,
+            clock=_Clock(),
+            frontend_has_internal_request=lambda request_id: (
+                request_id in engine.frontend_internal_ids
+            ),
+            collector_request_id_fallback_to_external=True,
+        )
+        handle = await adapter.submit(_spec())
+        assert handle.native_request_id == "external:r1"
+        await _natural_finish(engine, handle.native_request_id)
+        await adapter.shutdown()
+        await engine.close()
+
+    asyncio.run(scenario())
+
+
+def test_collector_without_request_id_still_fails_closed_by_default() -> None:
+    async def scenario() -> None:
+        engine = _AsyncLLM()
+        engine.collector_exposes_request_id = False
+        adapter = _adapter(engine)
+        with pytest.raises(ValueError, match="collector internal request_id"):
+            await adapter.submit(_spec())
+        await adapter.shutdown(require_native_confirmation=False)
+        await engine.close()
 
     asyncio.run(scenario())
 

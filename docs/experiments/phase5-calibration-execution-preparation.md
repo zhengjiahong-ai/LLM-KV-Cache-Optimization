@@ -37,6 +37,11 @@ does not contain third-party trace bodies or derived token arrays.
    `transformers==4.55.2` and `tokenizers==0.21.4`. Both distribution identity
    and a local Qwen tokenizer API load are validated before the one-shot run
    claim, so dependency drift cannot consume an execution authorization.
+   Its released single-output AsyncLLM keeps the supplied Request ID unchanged
+   inside EngineCore but returns a collector without a `request_id` attribute.
+   The Official adapter therefore binds that external ID as the Native ID only
+   for this arm; all five project-runtime arms continue to require the Native
+   collector identity and fail closed if it is absent.
 5. Controller timer commands contain only identities already observed at the
    predecessor terminal boundary and the remaining delay to the frozen
    absolute successor arrival. EngineCore samples the armed timestamp in its

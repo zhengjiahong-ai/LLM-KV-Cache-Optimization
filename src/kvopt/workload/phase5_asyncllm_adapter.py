@@ -394,6 +394,7 @@ class AsyncLLMNativeAdapter:
         verified_abort_confirmation_sources: frozenset[str] = frozenset(),
         native_pressure_executor: NativePressureExecutorProtocol | None = None,
         native_request_identity_observer: NativeRequestIdentityObserver | None = None,
+        collector_request_id_fallback_to_external: bool = False,
     ) -> None:
         validate_pinned_asyncllm(engine, vllm_version=vllm_version)
         self._engine = engine
@@ -439,6 +440,9 @@ class AsyncLLMNativeAdapter:
                 "native_request_identity_observer must provide bind_request_identity"
             )
         self._native_request_identity_observer = native_request_identity_observer
+        self._collector_request_id_fallback_to_external = (
+            collector_request_id_fallback_to_external
+        )
         self._records: dict[str, _RequestLifecycle] = {}
         self._by_external: dict[str, _RequestLifecycle] = {}
         self._by_internal: dict[str, _RequestLifecycle] = {}
@@ -520,10 +524,17 @@ class AsyncLLMNativeAdapter:
                 params=spec.params,
                 arrival_time=started,
             )
-            internal_id = _identity(
-                getattr(collector, "request_id", None),
-                "collector internal request_id",
-            )
+            collector_request_id = getattr(collector, "request_id", None)
+            if (
+                collector_request_id is None
+                and self._collector_request_id_fallback_to_external
+            ):
+                internal_id = spec.external_request_id
+            else:
+                internal_id = _identity(
+                    collector_request_id,
+                    "collector internal request_id",
+                )
             returned = _timestamp(self._clock(), "dispatch return")
             async with self._lock:
                 if internal_id in self._by_internal:
