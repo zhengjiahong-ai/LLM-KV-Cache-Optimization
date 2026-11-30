@@ -13,7 +13,9 @@ def _manifest() -> dict[str, object]:
         "runs": [
             {
                 "run_id": f"run-{index:02d}",
-                "execution_order_index": index,
+                "group_id": f"SWE_G{index // 18 + 1:02d}",
+                "repeat_index": index // 6 % 3 + 1,
+                "execution_order_index": index % 6,
                 "system_id": "NATIVE",
             }
             for index in range(72)
@@ -39,5 +41,14 @@ def test_remaining_plan_rejects_completed_run_outside_freeze() -> None:
 def test_remaining_plan_rejects_duplicate_execution_order() -> None:
     manifest = _manifest()
     manifest["runs"][1]["execution_order_index"] = 0  # type: ignore[index]
-    with pytest.raises(CalibrationCampaignError, match="permutation"):
+    with pytest.raises(CalibrationCampaignError, match="six-system"):
         build_remaining_plan(manifest=manifest, completed_run_ids=frozenset())
+
+
+def test_remaining_plan_preserves_frozen_manifest_order() -> None:
+    manifest = _manifest()
+    runs = manifest["runs"]
+    runs[6], runs[8] = runs[8], runs[6]  # type: ignore[index]
+    plan = build_remaining_plan(manifest=manifest, completed_run_ids=frozenset())
+    assert plan[6]["run_id"] == "run-08"
+    assert plan[8]["run_id"] == "run-06"

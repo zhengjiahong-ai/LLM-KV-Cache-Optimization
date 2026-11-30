@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -68,16 +69,27 @@ def build_remaining_plan(
             raise CalibrationCampaignError("Calibration run identity is malformed")
         normalized.append(dict(row))
     run_ids = [str(row["run_id"]) for row in normalized]
-    orders = [int(row["execution_order_index"]) for row in normalized]
-    if len(set(run_ids)) != 72 or sorted(orders) != list(range(72)):
-        raise CalibrationCampaignError("Calibration run order is not a 72-cell permutation")
+    if len(set(run_ids)) != 72:
+        raise CalibrationCampaignError("Calibration run identities are not unique")
+    cells: Counter[tuple[object, object]] = Counter()
+    execution_orders: dict[tuple[object, object], list[int]] = {}
+    for row in normalized:
+        cell = (row.get("group_id"), row.get("repeat_index"))
+        cells[cell] += 1
+        execution_orders.setdefault(cell, []).append(
+            int(row["execution_order_index"])
+        )
+    if (
+        len(cells) != 12
+        or set(cells.values()) != {6}
+        or any(sorted(orders) != list(range(6)) for orders in execution_orders.values())
+    ):
+        raise CalibrationCampaignError(
+            "Calibration manifest must contain 12 ordered six-system cells"
+        )
     if not completed_run_ids <= set(run_ids):
         raise CalibrationCampaignError("completed run is outside the frozen manifest")
-    return tuple(
-        row
-        for row in sorted(normalized, key=lambda value: int(value["execution_order_index"]))
-        if row["run_id"] not in completed_run_ids
-    )
+    return tuple(row for row in normalized if row["run_id"] not in completed_run_ids)
 
 
 def _write_ledger(path: Path, value: Mapping[str, object]) -> None:
