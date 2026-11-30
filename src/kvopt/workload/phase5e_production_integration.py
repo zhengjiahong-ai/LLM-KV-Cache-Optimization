@@ -46,7 +46,10 @@ from kvopt.runtime.vllm.retention_integration import RetentionRuntimeIntegration
 
 from .phase5_dva_candidate_adapter import DVAERCandidateAdapter
 from .phase5_dva_native_provider import DVAERNativeDecisionProvider
-from .phase5_dva_native_selection import DVAERNativeSelectionCoordinator
+from .phase5_dva_native_selection import (
+    DVAERNativeSelectionCoordinator,
+    dva_entry_candidate_id,
+)
 from .phase5_replay import canonical_sha256
 from .phase5_system_runtime import SYSTEM_RUNTIME_CONTRACTS
 from .phase5e_a3_retention import (
@@ -1174,14 +1177,18 @@ class Phase5EProductionIntegration:
         tail = getattr(queue, "fake_free_list_tail", None)
         current = getattr(head, "next_free_block", None)
         context = self._dva_live_context
-        legal = (
-            None
-            if context is None
-            else {
-                key.program_id.value
-                for key in context["legal_candidate_keys"]
-            }
-        )
+        legal = None if context is None else set(context["legal_candidate_keys"])
+        planning = self._manager.planning_snapshots()
+
+        def owner_ids(block_id: int) -> list[str]:
+            owners = []
+            for entry in planning:
+                key = RetentionEntryKey(entry.program_id, entry.prefix_id)
+                if BlockIdentity(block_id) in entry.block_ids and (
+                    legal is None or key in legal
+                ):
+                    owners.append(dva_entry_candidate_id(key))
+            return owners
         observed_at = (
             self._clock.now()
             if context is None
@@ -1192,12 +1199,7 @@ class Phase5EProductionIntegration:
         rank = 0
         while current is not None and current is not tail:
             block_id = int(current.block_id)
-            owners = [
-                entry.program_id.value
-                for entry in self._manager.planning_snapshots()
-                if BlockIdentity(block_id) in entry.block_ids
-                and (legal is None or entry.program_id.value in legal)
-            ]
+            owners = owner_ids(block_id)
             blocks_by_id[block_id] = {
                 "block_id": block_id,
                 "has_hash": getattr(current, "block_hash", None) is not None,
@@ -1216,12 +1218,7 @@ class Phase5EProductionIntegration:
             block_id = int(block.block_id)
             if getattr(block, "is_null", False) or block_id in blocks_by_id:
                 continue
-            owners = [
-                entry.program_id.value
-                for entry in self._manager.planning_snapshots()
-                if BlockIdentity(block_id) in entry.block_ids
-                and (legal is None or entry.program_id.value in legal)
-            ]
+            owners = owner_ids(block_id)
             blocks_by_id[block_id] = {
                 "block_id": block_id,
                 "has_hash": getattr(block, "block_hash", None) is not None,
@@ -1249,9 +1246,9 @@ class Phase5EProductionIntegration:
             for row in self._manager.planning_snapshots()
         }
         entries = tuple(by_key[key] for key in legal_keys)
-        legal = [entry.program_id.value for entry in entries]
-        if len(legal) != len(set(legal)):
-            raise Phase5EProductionIntegrationError("candidate Program identities are not unique")
+        candidate_ids = [dva_entry_candidate_id(key) for key in legal_keys]
+        if len(candidate_ids) != len(set(candidate_ids)):
+            raise Phase5EProductionIntegrationError("candidate Entry identities are not unique")
         if self._decision_program_session is None:
             raise Phase5EProductionIntegrationError(
                 "DVA decision Program/Session identity is not bound"
@@ -1261,23 +1258,31 @@ class Phase5EProductionIntegration:
             "engine_core_identity": identity,
             "observed_at_timestamp": float(context["decision_timestamp"]),
             "source": "LIVE_RETENTION_MANAGER",
-            "legal_candidate_ids": legal,
+            "legal_candidate_ids": candidate_ids,
             "candidate_key_by_id": {
-                row.program_id.value: row.prefix_id.canonical_value for row in entries
+                candidate_id: [
+                    row.program_id.value,
+                    row.prefix_id.canonical_value,
+                ]
+                for candidate_id, row in zip(candidate_ids, entries, strict=True)
             },
             "candidate_program_session_by_id": {
-                row.program_id.value: {
+                candidate_id: {
                     "program_id": row.program_id.value,
                     "session_id": self._controller_timers[row.program_id.value][
                         "session_id"
                     ],
                 }
-                for row in entries
+                for candidate_id, row in zip(candidate_ids, entries, strict=True)
             },
             "decision_program_id": decision_program,
             "decision_session_id": decision_session,
-            "a0_order": [key.program_id.value for key in context["a0_order"]],
-            "a0_baseline_selection": context["a0_order"][0].program_id.value,
+            "a0_order": [
+                dva_entry_candidate_id(key) for key in context["a0_order"]
+            ],
+            "a0_baseline_selection": dva_entry_candidate_id(
+                context["a0_order"][0]
+            ),
             "a1_features": {},
             "a3_features": {},
         }
@@ -1288,17 +1293,20 @@ class Phase5EProductionIntegration:
             raise Phase5EProductionIntegrationError("DVA timer context is unavailable")
         observed = decision_timestamp
         legal = {
-            key.program_id.value for key in context["legal_candidate_keys"]
+            dva_entry_candidate_id(key): key.program_id.value
+            for key in context["legal_candidate_keys"]
         }
         followups = {
             candidate_id: {
                 **timer,
+                "active": True,
                 "observed_at_timestamp": observed,
                 "pending_tool_gap_seconds": float(timer["expires_at_timestamp"])
                 - decision_timestamp,
             }
-            for candidate_id, timer in self._controller_timers.items()
-            if candidate_id in legal and float(timer["expires_at_timestamp"]) >= observed
+            for candidate_id, program_id in legal.items()
+            if (timer := self._controller_timers.get(program_id)) is not None
+            and float(timer["expires_at_timestamp"]) >= observed
         }
         return {
             "engine_core_identity": identity,

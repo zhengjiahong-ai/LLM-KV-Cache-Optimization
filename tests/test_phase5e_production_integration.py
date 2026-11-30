@@ -23,6 +23,7 @@ from kvopt.runtime.vllm.continuum_observation import (
     ObservationAvailability,
     RequestBlockSnapshot,
 )
+from kvopt.workload.phase5_dva_native_selection import dva_entry_candidate_id
 from kvopt.workload.phase5e_a3_retention import Phase5EG9Error, evaluate_p5e_g9
 from kvopt.workload.phase5e_native_runtime import Phase5ERuntimeEventSource
 from kvopt.workload.phase5e_production_integration import (
@@ -472,6 +473,50 @@ def test_dva_allocation_identity_comes_from_engine_core_request_binding() -> Non
         "turn_id": "program-1:turn:1",
         "trace_sha256": "a" * 64,
     }
+
+
+def test_dva_runtime_distinguishes_multiple_entries_from_one_program() -> None:
+    integration = build_phase5_calibration_production_integration(
+        Phase5ERuntimeEventSource(), system_id="DVA_ER_V1"
+    )
+    keys = (
+        RetentionEntryKey(ProgramIdentity("program-1"), PrefixIdentity("prefix-1")),
+        RetentionEntryKey(ProgramIdentity("program-1"), PrefixIdentity("prefix-2")),
+    )
+    entries = tuple(
+        SimpleNamespace(program_id=key.program_id, prefix_id=key.prefix_id)
+        for key in keys
+    )
+    integration._manager = SimpleNamespace(planning_snapshots=lambda: entries)
+    integration._dva_live_context = {
+        "legal_candidate_keys": keys,
+        "a0_order": keys,
+        "decision_timestamp": 5.0,
+    }
+    integration._decision_program_session = ("program-1", "session-1")
+    integration._controller_timers = {
+        "program-1": {
+            "chain_id": "chain-1",
+            "program_id": "program-1",
+            "session_id": "session-1",
+            "armed_at_timestamp": 4.0,
+            "expires_at_timestamp": 10.0,
+            "source_event_index": 0,
+            "clock_domain": "continuum_lifecycle",
+            "pending_tool_gap_source": "CONTROLLER_ARMED_TIMER",
+        }
+    }
+
+    candidates = integration._read_candidates("core-1")
+    candidate_ids = [dva_entry_candidate_id(key) for key in keys]
+    assert candidates["legal_candidate_ids"] == candidate_ids
+    assert candidates["candidate_key_by_id"] == {
+        candidate_ids[0]: ["program-1", "prefix-1"],
+        candidate_ids[1]: ["program-1", "prefix-2"],
+    }
+    assert set(integration._read_timers("core-1", 5.0)["followups"]) == set(
+        candidate_ids
+    )
 
 
 def test_controller_timer_command_uses_engine_core_clock() -> None:

@@ -13,12 +13,22 @@ from kvopt.continuum.snapshots import RetentionEntrySnapshot
 from kvopt.continuum.types import BlockIdentity
 from kvopt.profiling.forced_release import ForcedReleaseObserver
 
+from .phase5_replay import canonical_sha256
+
 
 class DVAERNativeSelectionError(RuntimeError):
     """The live DVA selector lacks complete decision-time evidence."""
 
 
 SnapshotEvaluator = Callable[..., Mapping[str, object]]
+
+
+def dva_entry_candidate_id(key: RetentionEntryKey) -> str:
+    """Return a stable opaque identity for one Program/Prefix entry."""
+
+    return "dva-entry:" + canonical_sha256(
+        [key.program_id.value, key.prefix_id.canonical_value]
+    )
 
 
 class DVAERNativeSelectionCoordinator(RetentionAwareSelectionCoordinator):
@@ -77,7 +87,11 @@ class DVAERNativeSelectionCoordinator(RetentionAwareSelectionCoordinator):
         selected = result.get("selected_candidate_id")
         if not isinstance(selected, str) or not selected:
             raise DVAERNativeSelectionError("DVA selector returned no candidate identity")
-        matches = [key for key, _entry in candidates if key.program_id.value == selected]
+        matches = [
+            key
+            for key, _entry in candidates
+            if dva_entry_candidate_id(key) == selected
+        ]
         if len(matches) != 1:
             raise DVAERNativeSelectionError("DVA selection is outside the legal candidate set")
         self._selection_trace.append(dict(result))

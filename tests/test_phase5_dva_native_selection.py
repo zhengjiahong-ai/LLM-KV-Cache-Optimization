@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
+from kvopt.continuum.selection import RetentionEntryKey
 from kvopt.continuum.snapshots import (
     RetentionEntrySnapshot,
     TTLDecision,
@@ -16,7 +18,10 @@ from kvopt.continuum.types import (
     ProgramIdentity,
     RequestIdentity,
 )
-from kvopt.workload.phase5_dva_native_selection import DVAERNativeSelectionCoordinator
+from kvopt.workload.phase5_dva_native_selection import (
+    DVAERNativeSelectionCoordinator,
+    dva_entry_candidate_id,
+)
 
 
 def _entry(program: str, block: int) -> RetentionEntrySnapshot:
@@ -57,7 +62,8 @@ def test_live_dva_coordinator_uses_snapshot_selection() -> None:
 
     def evaluate(**kwargs: object):
         observed.update(kwargs)
-        return {"selected_candidate_id": "p2", "scores": {"p1": 1, "p2": 0}}
+        selected = dva_entry_candidate_id(observed["legal_candidate_keys"][1])
+        return {"selected_candidate_id": selected, "scores": {selected: 0}}
 
     coordinator = DVAERNativeSelectionCoordinator(None, snapshot_evaluator=evaluate)
     preparation = coordinator.prepare(
@@ -71,4 +77,39 @@ def test_live_dva_coordinator_uses_snapshot_selection() -> None:
     )
     assert preparation.pressure_releases[0].entry_key.program_id.value == "p2"
     assert len(observed["legal_candidate_keys"]) == 2
-    assert coordinator.selection_trace()[0]["selected_candidate_id"] == "p2"
+    assert coordinator.selection_trace()[0]["selected_candidate_id"] == (
+        dva_entry_candidate_id(observed["legal_candidate_keys"][1])
+    )
+
+
+def test_live_dva_coordinator_distinguishes_entries_from_same_program() -> None:
+    first = _entry("p1", 1)
+    second = _entry("p1", 2)
+    second = replace(
+        second,
+        ttl_decision=replace(
+            second.ttl_decision,
+            ttl_input=replace(
+                second.ttl_decision.ttl_input,
+                prefix_id=PrefixIdentity("prefix:p1:second"),
+            ),
+        ),
+    )
+    selected_key = RetentionEntryKey(second.program_id, second.prefix_id)
+
+    coordinator = DVAERNativeSelectionCoordinator(
+        None,
+        snapshot_evaluator=lambda **_kwargs: {
+            "selected_candidate_id": dva_entry_candidate_id(selected_key)
+        },
+    )
+    preparation = coordinator.prepare(
+        [
+            SimpleNamespace(block_id=1, has_block_hash=True, lru_rank=0),
+            SimpleNamespace(block_id=2, has_block_hash=True, lru_rank=1),
+        ],
+        [first, second],
+        required_blocks=1,
+        timestamp=1.0,
+    )
+    assert preparation.pressure_releases[0].entry_key == selected_key
