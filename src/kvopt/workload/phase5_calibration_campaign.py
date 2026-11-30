@@ -215,9 +215,30 @@ def run_serial_campaign(
             ledger["pending_run_ids"] = [value["run_id"] for value in plan[position:]]
             _write_ledger(ledger_path, ledger)
             raise CalibrationCampaignError(f"Calibration run failed closed: {run_id}")
-        completed_row = _archive_run(archive)
-        if completed_row["run_id"] != run_id or completed_row["system_id"] != system_id:
-            raise CalibrationCampaignError("completed archive identity differs from the plan")
+        try:
+            completed_row = _archive_run(archive)
+            if (
+                completed_row["run_id"] != run_id
+                or completed_row["system_id"] != system_id
+            ):
+                raise CalibrationCampaignError(
+                    "completed archive identity differs from the plan"
+                )
+        except Exception as error:
+            ledger["status"] = "FAIL_CLOSED"
+            ledger["failed"] = {
+                "run_id": run_id,
+                "exit_code": result.returncode,
+                "failure_stage": "ARCHIVE_VALIDATION",
+                "failure_reason": repr(error),
+            }
+            ledger["pending_run_ids"] = [
+                value["run_id"] for value in plan[position:]
+            ]
+            _write_ledger(ledger_path, ledger)
+            raise CalibrationCampaignError(
+                f"Calibration archive failed closed: {run_id}"
+            ) from error
         completed.append(completed_row)
         ledger["completed"] = completed
         ledger["pending_run_ids"] = [value["run_id"] for value in plan[position:]]
