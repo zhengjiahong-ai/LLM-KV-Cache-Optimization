@@ -1061,10 +1061,15 @@ class Phase5EProductionIntegration:
         expires_at_timestamp: float,
         source_event_index: int,
         clock_domain: str,
+        _observed_at_timestamp: float | None = None,
     ) -> None:
         """Record a timer only when the controller actually arms it."""
 
-        now = self._clock.now()
+        now = (
+            self._clock.now()
+            if _observed_at_timestamp is None
+            else _observed_at_timestamp
+        )
         if (
             not candidate_id
             or not chain_id
@@ -1143,6 +1148,10 @@ class Phase5EProductionIntegration:
             expires_at_timestamp=armed + float(timeout_seconds),
             source_event_index=source_event_index,
             clock_domain=_CLOCK_DOMAIN,
+            # The command is one EngineCore event.  Reuse its receipt timestamp
+            # so a legitimate zero-duration timer is not made retroactively
+            # expired by a second monotonic-clock read a few microseconds later.
+            _observed_at_timestamp=armed,
         )
         self._controller_timers[candidate_id].update(
             {

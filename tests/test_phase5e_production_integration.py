@@ -497,6 +497,38 @@ def test_controller_timer_command_uses_engine_core_clock() -> None:
     assert source.snapshot()[0]["event_type"] == "CONTROLLER_ARMED_TIMER"
 
 
+def test_zero_duration_controller_timer_uses_single_engine_core_timestamp() -> None:
+    class _AdvancingClock:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def now(self) -> float:
+            self.calls += 1
+            return 10.0 + self.calls / 1_000_000
+
+    source = Phase5ERuntimeEventSource()
+    integration = build_phase5e_production_integration(source)
+    clock = _AdvancingClock()
+    integration._clock = clock
+
+    integration.observe_controller_timer_command(
+        candidate_id="program-1",
+        chain_id="chain-1",
+        program_id="program-1",
+        session_id="session-1",
+        timeout_seconds=0.0,
+        predecessor_request_id="turn-1",
+        successor_request_id="turn-2",
+        source="OBSERVED_PREDECESSOR_TERMINAL_PLUS_FROZEN_TOOL_GAP",
+        source_event_index=0,
+    )
+
+    timer = integration._controller_timers["program-1"]
+    assert timer["armed_at_timestamp"] == timer["expires_at_timestamp"]
+    assert clock.calls == 1
+    assert source.snapshot()[0]["event_type"] == "CONTROLLER_ARMED_TIMER"
+
+
 @pytest.mark.parametrize("timeout", [-1.0, float("inf")])
 def test_controller_timer_command_rejects_invalid_timeout(timeout: float) -> None:
     integration = build_phase5e_production_integration(Phase5ERuntimeEventSource())
