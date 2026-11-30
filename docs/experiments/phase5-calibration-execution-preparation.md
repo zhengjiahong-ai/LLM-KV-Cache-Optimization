@@ -46,6 +46,10 @@ does not contain third-party trace bodies or derived token arrays.
    from `add_request()`, the Official installation starts it explicitly only
    after the lifecycle proxy is installed and verifies that an asyncio Task was
    created before submitting any frozen request.
+   The released scheduler also requires a stable `job_id` to isolate its tool
+   history. For this arm only, each cloned `SamplingParams` carries the already
+   known frozen `program_id` through `extra_args.job_id`; no future tool call,
+   tool duration, request content or reuse outcome is injected.
 5. Controller timer commands contain only identities already observed at the
    predecessor terminal boundary and the remaining delay to the frozen
    absolute successor arrival. EngineCore samples the armed timestamp in its

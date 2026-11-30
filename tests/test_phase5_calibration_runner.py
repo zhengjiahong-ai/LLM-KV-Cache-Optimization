@@ -10,6 +10,7 @@ from kvopt.workload.phase2b_fidelity_runner import RequestCompletion, RequestHan
 from kvopt.workload.phase5_calibration_runner import (
     CalibrationRequestInput,
     CalibrationRunnerError,
+    build_calibration_request_inputs,
     create_calibration_asyncllm,
     execute_calibration_replay,
     install_official_calibration_runtime,
@@ -401,3 +402,75 @@ def test_official_tokenizer_compatibility_rejects_missing_api(monkeypatch) -> No
     monkeypatch.setitem(sys.modules, "transformers", transformers)
     with pytest.raises(CalibrationRunnerError, match="tokenizer API"):
         validate_official_tokenizer_compatibility()
+
+
+def _run_contract(system_id: str) -> dict[str, object]:
+    requests = [
+        {
+            "request_id": "program-1:turn:1",
+            "program_id": "program-1",
+            "session_id": "session-1",
+            "token_ids": [1, 2, 3],
+        },
+        {
+            "request_id": "program-1:turn:2",
+            "program_id": "program-1",
+            "session_id": "session-1",
+            "token_ids": [1, 2, 3, 4],
+        },
+        {
+            "request_id": "program-2:turn:1",
+            "program_id": "program-2",
+            "session_id": "session-2",
+            "token_ids": [5, 6],
+        },
+    ]
+    return {
+        "system_id": system_id,
+        "request_inputs": requests,
+        "expected_native_enqueue_order": [
+            row["request_id"] for row in requests
+        ],
+        "logical_arrival_seconds_by_request": {
+            row["request_id"]: float(index)
+            for index, row in enumerate(requests)
+        },
+        "controller_timers": [{
+            "predecessor_request_id": "program-1:turn:1",
+            "successor_request_id": "program-1:turn:2",
+        }],
+    }
+
+
+def test_official_request_inputs_bind_stable_program_job_id() -> None:
+    class Sampling:
+        extra_args = None
+
+        def clone(self):
+            return Sampling()
+
+    original = Sampling()
+    requests = build_calibration_request_inputs(
+        run_contract=_run_contract("CONTINUUM_OFFICIAL"),
+        sampling_params=original,
+    )
+    assert original.extra_args is None
+    assert requests["program-1:turn:1"].sampling_params.extra_args == {
+        "job_id": "program-1"
+    }
+    assert requests["program-1:turn:2"].sampling_params.extra_args == {
+        "job_id": "program-1"
+    }
+    assert requests["program-2:turn:1"].sampling_params.extra_args == {
+        "job_id": "program-2"
+    }
+    assert len({id(row.sampling_params) for row in requests.values()}) == 3
+
+
+def test_project_request_inputs_do_not_inject_official_job_id() -> None:
+    sampling = object()
+    requests = build_calibration_request_inputs(
+        run_contract=_run_contract("NATIVE"),
+        sampling_params=sampling,
+    )
+    assert all(row.sampling_params is sampling for row in requests.values())

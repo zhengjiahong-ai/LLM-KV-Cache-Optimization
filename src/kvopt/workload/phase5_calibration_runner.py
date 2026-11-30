@@ -330,17 +330,34 @@ def build_calibration_request_inputs(
     if set(by_id) != set(expected) or set(arrivals) != set(expected):
         raise CalibrationRunnerError("run contract request set differs")
     result = {}
+    official = run_contract.get("system_id") == "CONTINUUM_OFFICIAL"
     for request_id in expected:
         row = by_id[request_id]
         token_ids = row.get("token_ids")
         if not isinstance(token_ids, list) or not token_ids:
             raise CalibrationRunnerError("request Prompt Token IDs are missing")
+        program_id = row.get("program_id")
+        if not isinstance(program_id, str) or not program_id:
+            raise CalibrationRunnerError("request Program identity is missing")
+        request_sampling_params = sampling_params
+        if official:
+            clone = getattr(sampling_params, "clone", None)
+            if not callable(clone):
+                raise CalibrationRunnerError(
+                    "Official SamplingParams clone is unavailable"
+                )
+            request_sampling_params = clone()
+            if getattr(request_sampling_params, "extra_args", None) not in (None, {}):
+                raise CalibrationRunnerError(
+                    "Official SamplingParams extra_args are already populated"
+                )
+            request_sampling_params.extra_args = {"job_id": program_id}
         result[request_id] = CalibrationRequestInput(
             logical_request_id=request_id,
             prompt_token_ids=tuple(token_ids),
-            sampling_params=sampling_params,
+            sampling_params=request_sampling_params,
             logical_arrival_seconds=float(arrivals[request_id]),
-            program_id=str(row.get("program_id")),
+            program_id=program_id,
             session_id=str(row.get("session_id")),
             predecessor_request_id=predecessor_by_successor.get(request_id),
         )
