@@ -16,6 +16,10 @@
     "vllm_flash_attention_composable_kernel": "888317e698e9803c62bd38568abc9e05d7709f33",
     "vllm_flash_attention_cutlass": "62750a2b75c802660e4894434dc55e839f322277"
   },
+  "python_dependency_versions": {
+    "tokenizers": "0.21.4",
+    "transformers": "4.55.2"
+  },
   "distribution_version": "0.1.dev9+g316a58794.cu124",
   "execution_authorized": false,
   "gpu": "NVIDIA GeForce RTX 4090 D",

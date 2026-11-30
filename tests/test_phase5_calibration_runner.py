@@ -16,6 +16,8 @@ from kvopt.workload.phase5_calibration_runner import (
     install_project_calibration_runtime,
     official_timer_sink,
     project_timer_sink,
+    validate_official_dependency_identity,
+    validate_official_tokenizer_compatibility,
 )
 from kvopt.workload.phase5_replay import canonical_sha256
 
@@ -313,3 +315,59 @@ def test_official_engine_rejects_incompatible_precompiled_distribution(
     )
     with pytest.raises(CalibrationRunnerError, match="Official Continuum"):
         create_calibration_asyncllm({"system_id": "CONTINUUM_OFFICIAL"})
+
+
+def test_official_dependency_identity_accepts_frozen_versions(monkeypatch) -> None:
+    versions = {
+        "vllm": "0.1.dev9+g316a58794.cu124",
+        "transformers": "4.55.2",
+        "tokenizers": "0.21.4",
+    }
+    monkeypatch.setattr(
+        "kvopt.workload.phase5_calibration_runner.importlib.metadata.version",
+        versions.__getitem__,
+    )
+    assert validate_official_dependency_identity() == versions
+
+
+def test_official_dependency_identity_rejects_transformers_5(monkeypatch) -> None:
+    versions = {
+        "vllm": "0.1.dev9+g316a58794.cu124",
+        "transformers": "5.24.1",
+        "tokenizers": "0.23.3",
+    }
+    monkeypatch.setattr(
+        "kvopt.workload.phase5_calibration_runner.importlib.metadata.version",
+        versions.__getitem__,
+    )
+    with pytest.raises(CalibrationRunnerError, match="transformers=5.24.1"):
+        validate_official_dependency_identity()
+
+
+def test_official_tokenizer_compatibility_requires_consumed_api(monkeypatch) -> None:
+    transformers = ModuleType("transformers")
+
+    class AutoTokenizer:
+        @staticmethod
+        def from_pretrained(*_args, **_kwargs):
+            return SimpleNamespace(all_special_tokens_extended=[])
+
+    transformers.AutoTokenizer = AutoTokenizer
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    assert validate_official_tokenizer_compatibility()[
+        "all_special_tokens_extended"
+    ] is True
+
+
+def test_official_tokenizer_compatibility_rejects_missing_api(monkeypatch) -> None:
+    transformers = ModuleType("transformers")
+
+    class AutoTokenizer:
+        @staticmethod
+        def from_pretrained(*_args, **_kwargs):
+            return SimpleNamespace()
+
+    transformers.AutoTokenizer = AutoTokenizer
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    with pytest.raises(CalibrationRunnerError, match="tokenizer API"):
+        validate_official_tokenizer_compatibility()

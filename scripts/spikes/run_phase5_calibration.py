@@ -29,6 +29,8 @@ from kvopt.workload.phase5_calibration_runner import (
     install_project_calibration_runtime,
     official_timer_sink,
     project_timer_sink,
+    validate_official_dependency_identity,
+    validate_official_tokenizer_compatibility,
 )
 from kvopt.workload.phase5e_engine_core_bridge import (
     validate_engine_core_plugin_registration,
@@ -85,6 +87,8 @@ def _prepare(arguments: argparse.Namespace) -> tuple[object, ...]:
     git_sha = _validate_clean_authorized_head(repository, contract)
     if contract["system_id"] == "CONTINUUM_OFFICIAL":
         _validate_official_plugin()
+        validate_official_dependency_identity()
+        validate_official_tokenizer_compatibility()
     else:
         validate_engine_core_plugin_registration()
     claim = claim_calibration_run_once(

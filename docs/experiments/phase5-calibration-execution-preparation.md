@@ -33,6 +33,10 @@ does not contain third-party trace bodies or derived token arrays.
    source against Torch `2.8.0+cu128` with the CUDA 12.4 compiler; the accepted
    distribution identity is `0.1.dev9+g316a58794.cu124`. The incompatible
    generic-nightly `.precompiled` build is rejected fail closed.
+   The Official Python environment is additionally pinned to
+   `transformers==4.55.2` and `tokenizers==0.21.4`. Both distribution identity
+   and a local Qwen tokenizer API load are validated before the one-shot run
+   claim, so dependency drift cannot consume an execution authorization.
 5. Controller timer commands contain only identities already observed at the
    predecessor terminal boundary and the remaining delay to the frozen
    absolute successor arrival. EngineCore samples the armed timestamp in its

@@ -38,6 +38,56 @@ class CalibrationRunnerError(RuntimeError):
     """One run violated its frozen replay or Native lifecycle contract."""
 
 
+OFFICIAL_VLLM_RUNTIME_VERSION = "0.1.dev9+g316a58794"
+OFFICIAL_VLLM_DISTRIBUTION_VERSION = "0.1.dev9+g316a58794.cu124"
+OFFICIAL_TRANSFORMERS_VERSION = "4.55.2"
+OFFICIAL_TOKENIZERS_VERSION = "0.21.4"
+OFFICIAL_MODEL = "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+OFFICIAL_MODEL_REVISION = "d18ecad881a290f0c792f1c2b5dbee1820d4a424"
+
+
+def validate_official_dependency_identity() -> dict[str, str]:
+    """Fail before authorization claim when the Official Python ABI drifts."""
+
+    expected = {
+        "vllm": OFFICIAL_VLLM_DISTRIBUTION_VERSION,
+        "transformers": OFFICIAL_TRANSFORMERS_VERSION,
+        "tokenizers": OFFICIAL_TOKENIZERS_VERSION,
+    }
+    observed = {name: importlib.metadata.version(name) for name in expected}
+    if observed != expected:
+        raise CalibrationRunnerError(
+            "Official Continuum dependency identity differs: "
+            + ", ".join(
+                f"{name}={observed[name]} (expected {version})"
+                for name, version in expected.items()
+            )
+        )
+    return observed
+
+
+def validate_official_tokenizer_compatibility() -> dict[str, object]:
+    """Load the frozen tokenizer and verify the API consumed by Official vLLM."""
+
+    from transformers import AutoTokenizer  # type: ignore[import-not-found]
+
+    tokenizer = AutoTokenizer.from_pretrained(
+        OFFICIAL_MODEL,
+        revision=OFFICIAL_MODEL_REVISION,
+        local_files_only=True,
+    )
+    if not hasattr(tokenizer, "all_special_tokens_extended"):
+        raise CalibrationRunnerError(
+            "Official Continuum tokenizer API lacks all_special_tokens_extended"
+        )
+    return {
+        "model": OFFICIAL_MODEL,
+        "revision": OFFICIAL_MODEL_REVISION,
+        "tokenizer_class": type(tokenizer).__name__,
+        "all_special_tokens_extended": True,
+    }
+
+
 class CalibrationAdapter(Protocol):
     async def submit(self, spec: AsyncLLMRequestSpec) -> RequestHandle: ...
 
@@ -306,15 +356,15 @@ def create_calibration_asyncllm(run_contract: Mapping[str, object]) -> AsyncLLMP
     system_id = str(run_contract.get("system_id"))
     if system_id == "CONTINUUM_OFFICIAL":
         if (
-            vllm.__version__ != "0.1.dev9+g316a58794"
+            vllm.__version__ != OFFICIAL_VLLM_RUNTIME_VERSION
             or importlib.metadata.version("vllm")
-            != "0.1.dev9+g316a58794.cu124"
+            != OFFICIAL_VLLM_DISTRIBUTION_VERSION
         ):
             raise CalibrationRunnerError("Official Continuum vLLM version differs")
     elif vllm.__version__ != "0.27.1":
         raise CalibrationRunnerError("project Calibration vLLM version differs")
-    model = "Qwen/Qwen2.5-Coder-1.5B-Instruct"
-    revision = "d18ecad881a290f0c792f1c2b5dbee1820d4a424"
+    model = OFFICIAL_MODEL
+    revision = OFFICIAL_MODEL_REVISION
     engine_options: dict[str, object] = {
         "model": model,
         "tokenizer": model,
