@@ -206,6 +206,12 @@ def test_official_runtime_uses_observation_only_utility_rpc(monkeypatch) -> None
     calls = []
     adapter_kwargs = {}
 
+    class Engine:
+        output_handler = None
+
+        def _run_output_handler(self):
+            self.output_handler = asyncio.create_task(asyncio.sleep(0))
+
     class Client:
         async def call_utility_async(self, method, *args):
             calls.append((method, args))
@@ -231,7 +237,7 @@ def test_official_runtime_uses_observation_only_utility_rpc(monkeypatch) -> None
     )
     runtime = asyncio.run(
         install_official_calibration_runtime(
-            engine=SimpleNamespace(),
+            engine=Engine(),
             run_contract={
                 "run_id": "run-official",
                 "system_id": "CONTINUUM_OFFICIAL",
@@ -245,6 +251,26 @@ def test_official_runtime_uses_observation_only_utility_rpc(monkeypatch) -> None
     assert adapter_kwargs["collector_request_id_fallback_to_external"] is True
     assert asyncio.run(runtime.export_evidence())["engine_core_pid"] == 7
     assert asyncio.run(official_timer_sink()({}))["policy_input"] is False
+
+
+def test_official_runtime_rejects_missing_output_handler_start(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "kvopt.workload.phase5_calibration_runner.AsyncLLMNativeAdapter",
+        lambda **_kwargs: SimpleNamespace(),
+    )
+    with pytest.raises(CalibrationRunnerError, match="output handler is unavailable"):
+        asyncio.run(
+            install_official_calibration_runtime(
+                engine=SimpleNamespace(output_handler=None),
+                run_contract={
+                    "run_id": "run-official",
+                    "system_id": "CONTINUUM_OFFICIAL",
+                    "policy_id": "CONTINUUM_OFFICIAL_316A5879",
+                },
+                run_epoch_monotonic=1.0,
+                clock=lambda: 1.0,
+            )
+        )
 
 
 def _install_fake_vllm(monkeypatch, *, version: str):

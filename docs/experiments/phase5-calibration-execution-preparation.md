@@ -42,6 +42,10 @@ does not contain third-party trace bodies or derived token arrays.
    The Official adapter therefore binds that external ID as the Native ID only
    for this arm; all five project-runtime arms continue to require the Native
    collector identity and fail closed if it is absent.
+   Because that released AsyncLLM does not start its frontend output handler
+   from `add_request()`, the Official installation starts it explicitly only
+   after the lifecycle proxy is installed and verifies that an asyncio Task was
+   created before submitting any frozen request.
 5. Controller timer commands contain only identities already observed at the
    predecessor terminal boundary and the remaining delay to the frozen
    absolute successor arrival. EngineCore samples the armed timestamp in its

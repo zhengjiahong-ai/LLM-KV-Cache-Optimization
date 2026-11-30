@@ -234,6 +234,14 @@ async def install_official_calibration_runtime(
         clock=clock,
         collector_request_id_fallback_to_external=True,
     )
+    start_output_handler = getattr(engine, "_run_output_handler", None)
+    if not callable(start_output_handler):
+        raise CalibrationRunnerError("Official AsyncLLM output handler is unavailable")
+    if getattr(engine, "output_handler", None) is not None:
+        raise CalibrationRunnerError("Official AsyncLLM output handler started too early")
+    start_output_handler()
+    if not isinstance(getattr(engine, "output_handler", None), asyncio.Task):
+        raise CalibrationRunnerError("Official AsyncLLM output handler did not start")
     client = resolve_async_utility_client(engine)
     value = await client.call_utility_async(
         "kvopt_phase5_official_install",
