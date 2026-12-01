@@ -203,7 +203,17 @@ def materialize_calibration_run_record(
             )
             < observation_index
         ]
-        compatible: list[tuple[str, tuple[str, ...]]] = []
+        historical_lookups = [
+            predecessor
+            for predecessor in enqueue
+            if predecessor != request_id
+            and _integer(
+                observations[predecessor].get("event_index"),
+                "Prior Native APC lookup event_index",
+            )
+            < observation_index
+        ]
+        compatible: list[tuple[str, str, tuple[str, ...]]] = []
         for predecessor in historical_snapshots:
             payload = _object(snapshots[predecessor].get("payload"), "Prefix Snapshot payload")
             prior_block_size = _integer(
@@ -220,13 +230,48 @@ def materialize_calibration_run_record(
                 and payload.get("native_hash_process_id") == process_id
                 and payload.get("native_hash_function") == hash_function
             ):
-                compatible.append((predecessor, prior))
+                compatible.append(("PREFIX_SNAPSHOT", predecessor, prior))
+        for predecessor in historical_lookups:
+            payload = _object(
+                observations[predecessor].get("payload"),
+                "Prior Native APC lookup payload",
+            )
+            prior_block_size = _integer(
+                payload.get("native_hash_block_size"),
+                "Prior Native APC block size",
+                positive=True,
+            )
+            prior_n = _integer(payload.get("native_prompt_tokens"), "Prior N")
+            prior = _hashes(
+                payload.get("native_apc_block_hashes"),
+                "Prior Native APC hash chain",
+            )
+            prior_full_blocks = prior_n // prior_block_size
+            if len(prior) < prior_full_blocks:
+                raise CalibrationAnalysisError(
+                    "Prior Native APC hash chain does not cover prompt blocks"
+                )
+            if (
+                prior_block_size == block_size
+                and payload.get("native_hash_process_id") == process_id
+                and payload.get("native_hash_function") == hash_function
+            ):
+                compatible.append(
+                    (
+                        "INITIAL_NATIVE_APC_LOOKUP",
+                        predecessor,
+                        prior[:prior_full_blocks],
+                    )
+                )
         ranked = sorted(
-            ((_lcp(current, prior), predecessor) for predecessor, prior in compatible),
-            key=lambda row: (row[0], row[1]),
+            (
+                (_lcp(current, prior), source_type, predecessor)
+                for source_type, predecessor, prior in compatible
+            ),
+            key=lambda row: (row[0], row[1], row[2]),
             reverse=True,
         )
-        longest, e_source_request_id = ranked[0] if ranked else (0, None)
+        longest, e_source_type, e_source_request_id = ranked[0] if ranked else (0, None, None)
         reusable_blocks = (n - 1) // block_size if n else 0
         e = min(longest, reusable_blocks) * block_size
         if not 0 <= c <= e <= n:
@@ -244,7 +289,9 @@ def materialize_calibration_run_record(
                 "C": c,
                 "recomputed_tokens_E_minus_C": recomputed,
                 "historical_snapshot_count": len(historical_snapshots),
-                "compatible_snapshot_count": len(compatible),
+                "historical_initial_lookup_count": len(historical_lookups),
+                "compatible_evidence_count": len(compatible),
+                "e_source_type": e_source_type,
                 "e_source_request_id": e_source_request_id,
             }
         )
@@ -271,7 +318,8 @@ def materialize_calibration_run_record(
         "totals": dict(totals),
         "requests": request_rows,
         "e_source": (
-            "INDEPENDENT_LONGEST_COMPATIBLE_PREFIX_SNAPSHOT_STRICTLY_BEFORE_NATIVE_OBSERVATION"
+            "INDEPENDENT_LONGEST_COMPATIBLE_PRIOR_INITIAL_APC_OR_PREFIX_SNAPSHOT_"
+            "STRICTLY_BEFORE_CURRENT_INITIAL_APC"
         ),
         "c_source": "INITIAL_NATIVE_APC_LOOKUP_BEFORE_SELF_PREFILL",
     }

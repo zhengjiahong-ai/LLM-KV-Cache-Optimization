@@ -129,7 +129,8 @@ def test_materializes_independent_run_level_e_minus_c() -> None:
     assert result["detail"]["requests"][1]["E"] == 16
     assert result["detail"]["requests"][1]["e_source_request_id"] == "p1:r1"
     assert result["detail"]["e_source"] == (
-        "INDEPENDENT_LONGEST_COMPATIBLE_PREFIX_SNAPSHOT_STRICTLY_BEFORE_NATIVE_OBSERVATION"
+        "INDEPENDENT_LONGEST_COMPATIBLE_PRIOR_INITIAL_APC_OR_PREFIX_SNAPSHOT_"
+        "STRICTLY_BEFORE_CURRENT_INITIAL_APC"
     )
 
 
@@ -182,6 +183,23 @@ def test_uses_initial_apc_lookup_not_self_prefill_final_lookup() -> None:
     assert request["C"] == 16
     assert request["E"] == 32
     assert result["detail"]["c_source"] == ("INITIAL_NATIVE_APC_LOOKUP_BEFORE_SELF_PREFILL")
+
+
+def test_inflight_cross_program_prefix_uses_prior_initial_lookup() -> None:
+    contract, run, validation, evidence = _inputs()
+    evidence[3]["event_index"] = 7
+    result = materialize_calibration_run_record(
+        run_contract=contract,
+        run_result=run,
+        evidence_validation=validation,
+        native_evidence=evidence,
+    )
+    request = result["detail"]["requests"][1]
+    assert request["C"] == 16
+    assert request["E"] == 16
+    assert request["historical_snapshot_count"] == 0
+    assert request["e_source_type"] == "INITIAL_NATIVE_APC_LOOKUP"
+    assert request["e_source_request_id"] == "p1:r1"
 
 
 def test_optional_legacy_archive_member_can_be_absent(tmp_path) -> None:
