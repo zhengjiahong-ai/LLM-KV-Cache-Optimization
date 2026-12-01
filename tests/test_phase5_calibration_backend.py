@@ -4,6 +4,7 @@ import pytest
 
 from kvopt.workload.phase5_calibration import SYSTEM_IDS
 from kvopt.workload.phase5_calibration_backend import (
+    _jacobi_psd,
     _noncentral_t_upper_power,
     _student_t_quantile,
     estimate_calibration_mixed_model,
@@ -71,6 +72,17 @@ def test_covariance_is_8x8_df3_rank_limited_and_psd_projected() -> None:
     assert len(matrix) == 8
     assert all(len(row) == 8 for row in matrix)
     assert min(covariance["psd_projection"]["eigenvalues_after"]) >= 0.0
+
+
+def test_psd_rank_tolerance_is_scale_aware() -> None:
+    vector = [1.0e8 * (index + 1) for index in range(8)]
+    rank_one = [[left * right for right in vector] for left in vector]
+    projection = _jacobi_psd(rank_one)
+    assert projection["numerical_rank"] == 1
+    assert projection["rank_tolerance"] > 1.0e-10
+    assert projection["rank_tolerance_rule"] == (
+        "MAX_1E_12_OR_8_X_MACHINE_EPSILON_X_SPECTRAL_SCALE"
+    )
 
 
 def test_parametric_bootstrap_is_reproducible_and_keeps_negative_point_rule() -> None:

@@ -303,7 +303,12 @@ def _jacobi_psd(matrix: Sequence[Sequence[float]]) -> dict[str, object]:
             vectors[index][left] = cosine * old_left - sine * old_right
             vectors[index][right] = sine * old_left + cosine * old_right
     eigenvalues = [values[index][index] for index in range(size)]
-    clipped = [max(0.0, value) for value in eigenvalues]
+    spectral_scale = max((abs(value) for value in eigenvalues), default=0.0)
+    rank_tolerance = max(
+        1.0e-12,
+        size * math.ulp(1.0) * spectral_scale,
+    )
+    clipped = [value if value > rank_tolerance else 0.0 for value in eigenvalues]
     projected = [
         [
             sum(
@@ -316,9 +321,11 @@ def _jacobi_psd(matrix: Sequence[Sequence[float]]) -> dict[str, object]:
     ]
     return {
         "method": "EIGENVALUE_CLIP_AT_ZERO",
+        "rank_tolerance": rank_tolerance,
+        "rank_tolerance_rule": "MAX_1E_12_OR_8_X_MACHINE_EPSILON_X_SPECTRAL_SCALE",
         "eigenvalues_before": eigenvalues,
         "eigenvalues_after": clipped,
-        "numerical_rank": sum(value > 1.0e-10 for value in clipped),
+        "numerical_rank": sum(value > 0.0 for value in clipped),
         "matrix": projected,
     }
 
