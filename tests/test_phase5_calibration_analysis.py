@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import pytest
+
+from kvopt.workload.phase5_calibration_analysis import (
+    CalibrationAnalysisError,
+    materialize_calibration_run_record,
+)
+
+
+def _event(event_type: str, request_id: str, payload: dict[str, object]):
+    return {"event_type": event_type, "request_id": request_id, "payload": payload}
+
+
+def _inputs():
+    contract = {
+        "status": "READY_FOR_SINGLE_EXECUTION",
+        "formal_execution_authorized": False,
+        "run_id": "cal:SWE_G01:A1:r1",
+        "system_id": "A1_ORIGINAL",
+        "group_id": "SWE_G01",
+        "repeat_index": 1,
+        "expected_native_enqueue_order": ["p1:r1", "p2:r1", "p1:r2"],
+        "request_inputs": [
+            {"request_id": "p1:r1", "program_id": "p1"},
+            {"request_id": "p2:r1", "program_id": "p2"},
+            {"request_id": "p1:r2", "program_id": "p1"},
+        ],
+    }
+    run = {"status": "PASS"}
+    validation = {"status": "PASS", "nec_materialization_ready": True}
+    common = {
+        "native_hash_block_size": 16,
+        "native_hash_process_id": "engine-7",
+        "native_hash_function": "SHA256_CBOR_BYTES",
+    }
+    a, b, c = "a" * 64, "b" * 64, "c" * 64
+    evidence = [
+        _event(
+            "VLLM_NATIVE_REQUEST_OBSERVATION",
+            "p1:r1",
+            {
+                **common,
+                "native_prompt_tokens": 32,
+                "native_cached_prefix_tokens": 0,
+                "native_apc_block_hashes": [a, b],
+            },
+        ),
+        _event(
+            "VLLM_NATIVE_REQUEST_OBSERVATION",
+            "p2:r1",
+            {
+                **common,
+                "native_prompt_tokens": 16,
+                "native_cached_prefix_tokens": 0,
+                "native_apc_block_hashes": [c],
+            },
+        ),
+        _event(
+            "VLLM_NATIVE_REQUEST_OBSERVATION",
+            "p1:r2",
+            {
+                **common,
+                "native_prompt_tokens": 48,
+                "native_cached_prefix_tokens": 16,
+                "native_apc_block_hashes": [a, b, c],
+            },
+        ),
+        _event(
+            "VLLM_PREFIX_SNAPSHOT",
+            "p1:r1",
+            {
+                **common,
+                "ordered_native_hashes": [a, b],
+                "hash_num_tokens": 32,
+            },
+        ),
+        _event(
+            "VLLM_PREFIX_SNAPSHOT",
+            "p2:r1",
+            {
+                **common,
+                "ordered_native_hashes": [c],
+                "hash_num_tokens": 16,
+            },
+        ),
+        _event(
+            "VLLM_PREFIX_SNAPSHOT",
+            "p1:r2",
+            {
+                **common,
+                "ordered_native_hashes": [a, b, c],
+                "hash_num_tokens": 48,
+            },
+        ),
+    ]
+    return contract, run, validation, evidence
+
+
+def test_materializes_independent_run_level_e_minus_c() -> None:
+    contract, run, validation, evidence = _inputs()
+    result = materialize_calibration_run_record(
+        run_contract=contract,
+        run_result=run,
+        evidence_validation=validation,
+        native_evidence=evidence,
+    )
+    assert result["record"]["request_count"] == 3
+    assert result["record"]["total_E"] == 32
+    assert result["record"]["total_C"] == 16
+    assert result["record"]["recomputed_tokens_E_minus_C"] == 16
+    assert result["detail"]["e_source"] == ("INDEPENDENT_LONGEST_COMPATIBLE_PREDECESSOR_PREFIX")
+
+
+def test_rejects_c_larger_than_independently_derived_e() -> None:
+    contract, run, validation, evidence = _inputs()
+    evidence[2]["payload"]["native_apc_block_hashes"] = ["f" * 64] * 3
+    with pytest.raises(CalibrationAnalysisError, match="0 <= C <= E <= N"):
+        materialize_calibration_run_record(
+            run_contract=contract,
+            run_result=run,
+            evidence_validation=validation,
+            native_evidence=evidence,
+        )
