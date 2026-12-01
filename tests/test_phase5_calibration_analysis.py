@@ -4,6 +4,7 @@ import pytest
 
 from kvopt.workload.phase5_calibration_analysis import (
     CalibrationAnalysisError,
+    _archive_member,
     materialize_calibration_run_record,
 )
 
@@ -122,3 +123,17 @@ def test_rejects_c_larger_than_independently_derived_e() -> None:
             evidence_validation=validation,
             native_evidence=evidence,
         )
+
+
+def test_optional_legacy_archive_member_can_be_absent(tmp_path) -> None:
+    import tarfile
+
+    archive_path = tmp_path / "legacy.tar.gz"
+    source = tmp_path / "run.json"
+    source.write_text("{}\n", encoding="utf-8")
+    with tarfile.open(archive_path, "w:gz") as archive:
+        archive.add(source, arcname="run.json")
+    with tarfile.open(archive_path, "r:gz") as archive:
+        assert _archive_member(archive, "evidence-validation.json", required=False) is None
+        with pytest.raises(CalibrationAnalysisError, match="exactly one"):
+            _archive_member(archive, "evidence-validation.json")

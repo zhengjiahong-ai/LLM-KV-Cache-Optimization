@@ -33,6 +33,10 @@ def main() -> int:
             {
                 "status": result["status"],
                 "archive_count": result["archive_count"],
+                "archived_evidence_validation_count": result["archived_evidence_validation_count"],
+                "recomputed_legacy_evidence_validation_count": result[
+                    "recomputed_legacy_evidence_validation_count"
+                ],
                 "analysis_sha256": result["analysis"]["analysis_sha256"],
                 "archive_analysis_sha256": result["archive_analysis_sha256"],
                 "selected_groups_per_stratum": result["analysis"]["sample_size"][

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .phase5_archive import validate_phase5_evidence_archive
 from .phase5_calibration import SYSTEM_IDS
+from .phase5_calibration_archive import validate_calibration_native_evidence
 from .phase5_calibration_backend import run_frozen_calibration_analysis
 from .phase5_replay import canonical_sha256
 
@@ -231,8 +232,10 @@ def materialize_calibration_run_record(
     return {"record": record, "detail": detail}
 
 
-def _archive_member(archive: tarfile.TarFile, name: str) -> object:
+def _archive_member(archive: tarfile.TarFile, name: str, *, required: bool = True) -> object | None:
     matches = [row for row in archive.getmembers() if Path(row.name).name == name]
+    if not matches and not required:
+        return None
     if len(matches) != 1:
         raise CalibrationAnalysisError(f"archive does not contain exactly one {name}")
     handle = archive.extractfile(matches[0])
@@ -246,18 +249,27 @@ def materialize_calibration_archive(archive_path: Path) -> dict[str, object]:
     with tarfile.open(archive_path, "r:gz") as archive:
         contract = _archive_member(archive, "run-contract.json")
         run_result = _archive_member(archive, "run.json")
-        evidence_validation = _archive_member(archive, "evidence-validation.json")
         evidence = _archive_member(archive, "native-evidence.json")
+        evidence_validation = _archive_member(archive, "evidence-validation.json", required=False)
     if not isinstance(evidence, list) or not all(isinstance(row, Mapping) for row in evidence):
         raise CalibrationAnalysisError("native evidence must be an event array")
+    contract_object = _object(contract, "run-contract.json")
+    validation_source = "ARCHIVED"
+    if evidence_validation is None:
+        evidence_validation = validate_calibration_native_evidence(
+            run_contract=contract_object,
+            native_evidence=evidence,
+        )
+        validation_source = "RECOMPUTED_FOR_LEGACY_ARCHIVE"
     result = materialize_calibration_run_record(
-        run_contract=_object(contract, "run-contract.json"),
+        run_contract=contract_object,
         run_result=_object(run_result, "run.json"),
         evidence_validation=_object(evidence_validation, "evidence-validation.json"),
         native_evidence=evidence,
     )
     result["archive_sha256"] = validation["archive_sha256"]
     result["archive_path"] = str(archive_path.resolve())
+    result["evidence_validation_source"] = validation_source
     return result
 
 
@@ -307,6 +319,13 @@ def analyze_calibration_catalog(
         "catalog_file_sha256": hashlib.sha256(catalog_path.read_bytes()).hexdigest(),
         "catalog_git_sha": catalog.get("git_sha"),
         "archive_count": len(materialized),
+        "archived_evidence_validation_count": sum(
+            row["evidence_validation_source"] == "ARCHIVED" for row in materialized
+        ),
+        "recomputed_legacy_evidence_validation_count": sum(
+            row["evidence_validation_source"] == "RECOMPUTED_FOR_LEGACY_ARCHIVE"
+            for row in materialized
+        ),
         "records": records,
         "run_details": [row["detail"] for row in materialized],
         "analysis": analysis,
