@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from kvopt.workload.phase5_calibration_campaign import (
     CalibrationCampaignError,
     build_remaining_plan,
+    completed_archive_paths,
 )
 
 
@@ -52,3 +55,40 @@ def test_remaining_plan_preserves_frozen_manifest_order() -> None:
     plan = build_remaining_plan(manifest=manifest, completed_run_ids=frozenset())
     assert plan[6]["run_id"] == "run-08"
     assert plan[8]["run_id"] == "run-06"
+
+
+def test_completed_archive_paths_loads_failed_campaign_ledger(tmp_path) -> None:
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(
+        """{
+  "schema_version": "phase5.swe_calibration_serial_campaign.v1",
+  "status": "FAIL_CLOSED",
+  "automatic_retry_allowed": false,
+  "completed": [
+    {"archive_path": "/evidence/run-00.tar.gz"},
+    {"archive_path": "/evidence/run-01.tar.gz"}
+  ]
+}\n""",
+        encoding="utf-8",
+    )
+    assert completed_archive_paths(
+        explicit_archives=(), resume_ledger=ledger
+    ) == (
+        Path("/evidence/run-00.tar.gz"),
+        Path("/evidence/run-01.tar.gz"),
+    )
+
+
+def test_completed_archive_paths_rejects_non_failed_ledger(tmp_path) -> None:
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(
+        """{
+  "schema_version": "phase5.swe_calibration_serial_campaign.v1",
+  "status": "RUNNING",
+  "automatic_retry_allowed": false,
+  "completed": [{"archive_path": "/evidence/run-00.tar.gz"}]
+}\n""",
+        encoding="utf-8",
+    )
+    with pytest.raises(CalibrationCampaignError, match="immutable failed"):
+        completed_archive_paths(explicit_archives=(), resume_ledger=ledger)

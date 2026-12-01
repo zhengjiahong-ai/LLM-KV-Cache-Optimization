@@ -112,6 +112,33 @@ def _preserve_official_residue(*, repository: Path, residue_root: Path, run_id: 
     shutil.move(str(source), str(target))
 
 
+def completed_archive_paths(
+    *, explicit_archives: Sequence[Path], resume_ledger: Path | None
+) -> tuple[Path, ...]:
+    paths = list(explicit_archives)
+    if resume_ledger is None:
+        return tuple(paths)
+    ledger = _load_object(resume_ledger.resolve())
+    if (
+        ledger.get("schema_version")
+        != "phase5.swe_calibration_serial_campaign.v1"
+        or ledger.get("status") != "FAIL_CLOSED"
+        or ledger.get("automatic_retry_allowed") is not False
+    ):
+        raise CalibrationCampaignError("resume ledger is not an immutable failed campaign")
+    rows = ledger.get("completed")
+    if not isinstance(rows, list) or not rows:
+        raise CalibrationCampaignError("resume ledger has no completed archives")
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise CalibrationCampaignError("resume ledger completed row is malformed")
+        archive_path = row.get("archive_path")
+        if not isinstance(archive_path, str) or not archive_path:
+            raise CalibrationCampaignError("resume ledger archive path is missing")
+        paths.append(Path(archive_path))
+    return tuple(paths)
+
+
 def run_serial_campaign(
     *,
     repository: Path,
@@ -124,6 +151,7 @@ def run_serial_campaign(
     official_python: Path,
     ninja_bin_directory: Path,
     path_replacement: str,
+    resume_ledger: Path | None = None,
 ) -> dict[str, object]:
     repository = repository.resolve()
     manifest = _load_object(execution_manifest.resolve())
@@ -146,7 +174,10 @@ def run_serial_campaign(
     if dirty:
         raise CalibrationCampaignError("campaign requires a clean worktree")
 
-    completed = [_archive_run(path.resolve()) for path in completed_archives]
+    archive_paths = completed_archive_paths(
+        explicit_archives=completed_archives, resume_ledger=resume_ledger
+    )
+    completed = [_archive_run(path.resolve()) for path in archive_paths]
     completed_ids = [row.get("run_id") for row in completed]
     if len(completed_ids) != len(set(completed_ids)):
         raise CalibrationCampaignError("completed archives contain duplicate runs")
@@ -154,8 +185,15 @@ def run_serial_campaign(
         manifest=manifest,
         completed_run_ids=frozenset(str(value) for value in completed_ids),
     )
-    if len(completed) != 6 or len(plan) != 66:
-        raise CalibrationCampaignError("serial handoff requires exactly 6 completed and 66 pending runs")
+    manifest_run_ids = [str(row["run_id"]) for row in manifest["runs"]]  # type: ignore[index]
+    if completed_ids != manifest_run_ids[: len(completed)]:
+        raise CalibrationCampaignError(
+            "completed archives are not the frozen manifest prefix"
+        )
+    if len(completed) < 6 or len(completed) >= 72 or len(completed) + len(plan) != 72:
+        raise CalibrationCampaignError(
+            "serial handoff requires a validated prefix of 6 through 71 runs"
+        )
 
     ledger: dict[str, object] = {
         "schema_version": "phase5.swe_calibration_serial_campaign.v1",
@@ -166,6 +204,9 @@ def run_serial_campaign(
         "pending_run_ids": [row["run_id"] for row in plan],
         "failed": None,
         "automatic_retry_allowed": False,
+        "resumed_from_ledger": (
+            str(resume_ledger.resolve()) if resume_ledger is not None else None
+        ),
     }
     _write_ledger(ledger_path, ledger)
     runner = repository / "scripts/spikes/run_phase5_calibration.py"

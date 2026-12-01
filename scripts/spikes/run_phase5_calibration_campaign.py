@@ -14,7 +14,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repository", type=Path, required=True)
     parser.add_argument("--execution-manifest", type=Path, required=True)
-    parser.add_argument("--completed-archive", type=Path, action="append", required=True)
+    parser.add_argument(
+        "--completed-archive", type=Path, action="append", default=[]
+    )
+    parser.add_argument("--resume-ledger", type=Path)
     parser.add_argument("--state-root", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, required=True)
@@ -34,6 +37,7 @@ def main() -> int:
         official_python=arguments.official_python,
         ninja_bin_directory=arguments.ninja_bin_directory,
         path_replacement=arguments.path_map,
+        resume_ledger=arguments.resume_ledger,
     )
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
