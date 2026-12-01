@@ -117,12 +117,18 @@ def materialize_calibration_run_record(
 
     observations = _one_by_request(native_evidence, "VLLM_NATIVE_REQUEST_OBSERVATION", expected)
     snapshots = _one_by_request(native_evidence, "VLLM_PREFIX_SNAPSHOT", expected)
-    predecessors: dict[str, list[str]] = {}
-    prior_by_program: dict[str, list[str]] = {}
-    for request_id in enqueue:
-        program_id = program_by_request[request_id]
-        predecessors[request_id] = list(prior_by_program.get(program_id, ()))
-        prior_by_program.setdefault(program_id, []).append(request_id)
+    event_indices: set[int] = set()
+    for event_type, rows in (
+        ("Native observation", observations),
+        ("Prefix Snapshot", snapshots),
+    ):
+        for request_id, row in rows.items():
+            event_index = _integer(row.get("event_index"), f"{event_type} event_index")
+            if event_index in event_indices:
+                raise CalibrationAnalysisError(
+                    f"duplicate evidence event_index {event_index} at {request_id}"
+                )
+            event_indices.add(event_index)
 
     request_rows: list[dict[str, object]] = []
     totals = Counter()
@@ -147,8 +153,21 @@ def materialize_calibration_run_record(
         if len(current) < full_blocks:
             raise CalibrationAnalysisError("Native hash chain does not cover prompt blocks")
         current = current[:full_blocks]
-        compatible: list[tuple[str, ...]] = []
-        for predecessor in predecessors[request_id]:
+        observation_index = _integer(
+            observations[request_id].get("event_index"),
+            "Native observation event_index",
+        )
+        historical_snapshots = [
+            predecessor
+            for predecessor in enqueue
+            if _integer(
+                snapshots[predecessor].get("event_index"),
+                "Prefix Snapshot event_index",
+            )
+            < observation_index
+        ]
+        compatible: list[tuple[str, tuple[str, ...]]] = []
+        for predecessor in historical_snapshots:
             payload = _object(snapshots[predecessor].get("payload"), "Prefix Snapshot payload")
             prior_block_size = _integer(
                 payload.get("native_hash_block_size"),
@@ -164,12 +183,13 @@ def materialize_calibration_run_record(
                 and payload.get("native_hash_process_id") == process_id
                 and payload.get("native_hash_function") == hash_function
             ):
-                compatible.append(prior)
-        if predecessors[request_id] and not compatible:
-            raise CalibrationAnalysisError(
-                f"request {request_id} has no compatible predecessor snapshot"
-            )
-        longest = max((_lcp(current, prior) for prior in compatible), default=0)
+                compatible.append((predecessor, prior))
+        ranked = sorted(
+            ((_lcp(current, prior), predecessor) for predecessor, prior in compatible),
+            key=lambda row: (row[0], row[1]),
+            reverse=True,
+        )
+        longest, e_source_request_id = ranked[0] if ranked else (0, None)
         reusable_blocks = (n - 1) // block_size if n else 0
         e = min(longest, reusable_blocks) * block_size
         if not 0 <= c <= e <= n:
@@ -186,7 +206,9 @@ def materialize_calibration_run_record(
                 "E": e,
                 "C": c,
                 "recomputed_tokens_E_minus_C": recomputed,
-                "predecessor_count": len(predecessors[request_id]),
+                "historical_snapshot_count": len(historical_snapshots),
+                "compatible_snapshot_count": len(compatible),
+                "e_source_request_id": e_source_request_id,
             }
         )
 
@@ -211,7 +233,9 @@ def materialize_calibration_run_record(
         "request_count": len(request_rows),
         "totals": dict(totals),
         "requests": request_rows,
-        "e_source": "INDEPENDENT_LONGEST_COMPATIBLE_PREDECESSOR_PREFIX",
+        "e_source": (
+            "INDEPENDENT_LONGEST_COMPATIBLE_PREFIX_SNAPSHOT_STRICTLY_BEFORE_NATIVE_OBSERVATION"
+        ),
         "c_source": "VLLM_NATIVE_REQUEST_OBSERVATION",
     }
     record = {

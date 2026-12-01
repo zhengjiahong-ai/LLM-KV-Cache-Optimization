@@ -9,8 +9,18 @@ from kvopt.workload.phase5_calibration_analysis import (
 )
 
 
-def _event(event_type: str, request_id: str, payload: dict[str, object]):
-    return {"event_type": event_type, "request_id": request_id, "payload": payload}
+def _event(
+    event_index: int,
+    event_type: str,
+    request_id: str,
+    payload: dict[str, object],
+):
+    return {
+        "event_index": event_index,
+        "event_type": event_type,
+        "request_id": request_id,
+        "payload": payload,
+    }
 
 
 def _inputs():
@@ -38,6 +48,7 @@ def _inputs():
     a, b, c = "a" * 64, "b" * 64, "c" * 64
     evidence = [
         _event(
+            0,
             "VLLM_NATIVE_REQUEST_OBSERVATION",
             "p1:r1",
             {
@@ -48,16 +59,18 @@ def _inputs():
             },
         ),
         _event(
+            2,
             "VLLM_NATIVE_REQUEST_OBSERVATION",
             "p2:r1",
             {
                 **common,
-                "native_prompt_tokens": 16,
-                "native_cached_prefix_tokens": 0,
-                "native_apc_block_hashes": [c],
+                "native_prompt_tokens": 32,
+                "native_cached_prefix_tokens": 16,
+                "native_apc_block_hashes": [a, c],
             },
         ),
         _event(
+            4,
             "VLLM_NATIVE_REQUEST_OBSERVATION",
             "p1:r2",
             {
@@ -68,6 +81,7 @@ def _inputs():
             },
         ),
         _event(
+            1,
             "VLLM_PREFIX_SNAPSHOT",
             "p1:r1",
             {
@@ -77,15 +91,17 @@ def _inputs():
             },
         ),
         _event(
+            3,
             "VLLM_PREFIX_SNAPSHOT",
             "p2:r1",
             {
                 **common,
-                "ordered_native_hashes": [c],
-                "hash_num_tokens": 16,
+                "ordered_native_hashes": [a, c],
+                "hash_num_tokens": 32,
             },
         ),
         _event(
+            5,
             "VLLM_PREFIX_SNAPSHOT",
             "p1:r2",
             {
@@ -107,10 +123,14 @@ def test_materializes_independent_run_level_e_minus_c() -> None:
         native_evidence=evidence,
     )
     assert result["record"]["request_count"] == 3
-    assert result["record"]["total_E"] == 32
-    assert result["record"]["total_C"] == 16
+    assert result["record"]["total_E"] == 48
+    assert result["record"]["total_C"] == 32
     assert result["record"]["recomputed_tokens_E_minus_C"] == 16
-    assert result["detail"]["e_source"] == ("INDEPENDENT_LONGEST_COMPATIBLE_PREDECESSOR_PREFIX")
+    assert result["detail"]["requests"][1]["E"] == 16
+    assert result["detail"]["requests"][1]["e_source_request_id"] == "p1:r1"
+    assert result["detail"]["e_source"] == (
+        "INDEPENDENT_LONGEST_COMPATIBLE_PREFIX_SNAPSHOT_STRICTLY_BEFORE_NATIVE_OBSERVATION"
+    )
 
 
 def test_rejects_c_larger_than_independently_derived_e() -> None:
