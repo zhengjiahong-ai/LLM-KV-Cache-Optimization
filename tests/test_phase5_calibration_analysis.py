@@ -145,6 +145,45 @@ def test_rejects_c_larger_than_independently_derived_e() -> None:
         )
 
 
+def test_uses_initial_apc_lookup_not_self_prefill_final_lookup() -> None:
+    contract, run, validation, evidence = _inputs()
+    initial = evidence[2]
+    initial["event_type"] = "VLLM_NATIVE_REQUEST_PROBE"
+    initial["payload"].update(
+        {
+            "native_apc_lookup_attempt_index": 1,
+            "native_apc_lookup_attempt_count": 2,
+            "native_apc_observation_role": "SUPERSEDED_SCHEDULING_PROBE",
+        }
+    )
+    final = {
+        **initial,
+        "event_index": 5,
+        "event_type": "VLLM_NATIVE_REQUEST_OBSERVATION",
+        "payload": {
+            **initial["payload"],
+            "native_prompt_tokens": 64,
+            "native_cached_prefix_tokens": 48,
+            "native_apc_block_hashes": ["a" * 64, "b" * 64, "c" * 64, "d" * 64],
+            "native_apc_lookup_attempt_index": 2,
+            "native_apc_observation_role": "FINAL_PRE_ALLOCATION_LOOKUP",
+        },
+    }
+    evidence[-1]["event_index"] = 6
+    evidence.insert(3, final)
+    result = materialize_calibration_run_record(
+        run_contract=contract,
+        run_result=run,
+        evidence_validation=validation,
+        native_evidence=evidence,
+    )
+    request = result["detail"]["requests"][2]
+    assert request["N"] == 48
+    assert request["C"] == 16
+    assert request["E"] == 32
+    assert result["detail"]["c_source"] == ("INITIAL_NATIVE_APC_LOOKUP_BEFORE_SELF_PREFILL")
+
+
 def test_optional_legacy_archive_member_can_be_absent(tmp_path) -> None:
     import tarfile
 

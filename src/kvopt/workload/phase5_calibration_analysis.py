@@ -69,6 +69,43 @@ def _one_by_request(
     return result
 
 
+def _initial_apc_by_request(
+    events: Sequence[Mapping[str, object]], expected: set[str]
+) -> dict[str, dict[str, object]]:
+    grouped: dict[str, list[dict[str, object]]] = {request_id: [] for request_id in expected}
+    for source in events:
+        if source.get("event_type") not in {
+            "VLLM_NATIVE_REQUEST_PROBE",
+            "VLLM_NATIVE_REQUEST_OBSERVATION",
+        }:
+            continue
+        request_id = source.get("request_id")
+        if isinstance(request_id, str) and request_id in expected:
+            grouped[request_id].append(dict(source))
+    result: dict[str, dict[str, object]] = {}
+    for request_id, rows in grouped.items():
+        if not rows:
+            raise CalibrationAnalysisError(f"request {request_id} lacks Native APC lookup evidence")
+        attempts = []
+        for row in rows:
+            payload = _object(row.get("payload"), "Native APC lookup payload")
+            attempt = payload.get("native_apc_lookup_attempt_index")
+            count = payload.get("native_apc_lookup_attempt_count")
+            if attempt is None and count is None and len(rows) == 1:
+                attempt, count = 1, 1
+            attempt = _integer(attempt, "Native APC lookup attempt index", positive=True)
+            count = _integer(count, "Native APC lookup attempt count", positive=True)
+            attempts.append((attempt, count, row))
+        counts = {count for _, count, _ in attempts}
+        indices = {attempt for attempt, _, _ in attempts}
+        if len(counts) != 1 or counts != {len(rows)} or indices != set(range(1, len(rows) + 1)):
+            raise CalibrationAnalysisError(
+                f"request {request_id} Native APC lookup sequence is incomplete"
+            )
+        result[request_id] = min(attempts, key=lambda value: value[0])[2]
+    return result
+
+
 def materialize_calibration_run_record(
     *,
     run_contract: Mapping[str, object],
@@ -115,7 +152,7 @@ def materialize_calibration_run_record(
     if set(program_by_request) != expected:
         raise CalibrationAnalysisError("request inputs differ from frozen enqueue order")
 
-    observations = _one_by_request(native_evidence, "VLLM_NATIVE_REQUEST_OBSERVATION", expected)
+    observations = _initial_apc_by_request(native_evidence, expected)
     snapshots = _one_by_request(native_evidence, "VLLM_PREFIX_SNAPSHOT", expected)
     event_indices: set[int] = set()
     for event_type, rows in (
@@ -236,7 +273,7 @@ def materialize_calibration_run_record(
         "e_source": (
             "INDEPENDENT_LONGEST_COMPATIBLE_PREFIX_SNAPSHOT_STRICTLY_BEFORE_NATIVE_OBSERVATION"
         ),
-        "c_source": "VLLM_NATIVE_REQUEST_OBSERVATION",
+        "c_source": "INITIAL_NATIVE_APC_LOOKUP_BEFORE_SELF_PREFILL",
     }
     record = {
         "run_id": run_id,
