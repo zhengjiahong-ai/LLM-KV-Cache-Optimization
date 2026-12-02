@@ -94,6 +94,7 @@ class PressureFixture:
     pressure_prompt_tokens: int
     required_blocks: int
     expected_free_blocks_before: int
+    shared_prefix_blocks_across_inflight: int
     expected_allocated_blocks_by_request: tuple[tuple[str, int], ...]
 
     def __post_init__(self) -> None:
@@ -121,6 +122,7 @@ class PressureFixture:
             self.pressure_prompt_tokens <= 0
             or self.required_blocks <= 0
             or self.expected_free_blocks_before <= 0
+            or self.shared_prefix_blocks_across_inflight <= 0
         ):
             raise ValueError("pressure token and block counts must be positive")
         if len(self.pressure_prompt_token_ids) != self.pressure_prompt_tokens:
@@ -160,9 +162,11 @@ class GPUResourceBudget:
     minimum_vram_gib: int
     model_id: str
     kv_pool_blocks: int
+    reserved_null_blocks: int
     block_size_tokens: int
     maximum_context_tokens: int
     engine_max_num_seqs: int
+    engine_max_num_batched_tokens: int
     adapter_maximum_native_inflight: int
     pressure_reserve_blocks: int
     minimum_post_init_free_vram_gib: int
@@ -179,9 +183,11 @@ class GPUResourceBudget:
             raise ValueError("model_id must be non-empty")
         for name in (
             "kv_pool_blocks",
+            "reserved_null_blocks",
             "block_size_tokens",
             "maximum_context_tokens",
             "engine_max_num_seqs",
+            "engine_max_num_batched_tokens",
             "adapter_maximum_native_inflight",
             "pressure_reserve_blocks",
             "minimum_post_init_free_vram_gib",
@@ -193,12 +199,25 @@ class GPUResourceBudget:
                 raise ValueError(f"{name} must be positive")
         if self.engine_max_num_seqs != 4:
             raise ValueError("Engine max_num_seqs must be exactly four")
+        if self.engine_max_num_batched_tokens != 8192:
+            raise ValueError("Engine max_num_batched_tokens must be exactly 8192")
+        if self.reserved_null_blocks != 1:
+            raise ValueError("pinned vLLM must reserve exactly one null block")
         if self.adapter_maximum_native_inflight != self.engine_max_num_seqs:
             raise ValueError("Adapter capacity must equal Engine max_num_seqs")
         if self.run_timeout_seconds + self.shutdown_grace_seconds >= (
             self.reservation_window_seconds
         ):
             raise ValueError("resource reservation must exceed run and shutdown bounds")
+
+    @property
+    def allocatable_kv_blocks(self) -> int:
+        """Return blocks available to requests after pinned vLLM reservations."""
+
+        allocatable = self.kv_pool_blocks - self.reserved_null_blocks
+        if allocatable <= 0:
+            raise ValueError("reserved Native blocks exhaust the configured KV pool")
+        return allocatable
 
 
 def derive_native_enqueue_order(
@@ -332,6 +351,8 @@ class Phase5GPUConformancePlan:
             raise ValueError("sampling parameter hash mismatch")
         if self.sampling_parameters.get("max_tokens") != 64:
             raise ValueError("generation max_tokens must be frozen at 64")
+        if self.sampling_parameters.get("ignore_eos") is not True:
+            raise ValueError("Part A must reach its frozen generation length")
         if self.sampling_parameters.get("stop") not in ([], None):
             raise ValueError("Part A cannot contain frontend stop strings")
         _sha(self.engine_configuration_sha256, "Engine configuration hash")
@@ -367,18 +388,23 @@ class Phase5GPUConformancePlan:
         blocks_per_request += math.ceil(
             max_generation / self.resource_budget.block_size_tokens
         )
-        active_upper = self.resource_budget.engine_max_num_seqs * blocks_per_request
-        expected_free = self.resource_budget.kv_pool_blocks - active_upper
+        shared_blocks = pressure.shared_prefix_blocks_across_inflight
+        if shared_blocks != 32 or shared_blocks >= blocks_per_request:
+            raise ValueError("frozen cross-Program shared Prefix geometry changed")
+        active_upper = shared_blocks + self.resource_budget.engine_max_num_seqs * (
+            blocks_per_request - shared_blocks
+        )
+        allocatable_blocks = self.resource_budget.allocatable_kv_blocks
+        expected_free = allocatable_blocks - active_upper
         if pressure.expected_free_blocks_before != expected_free:
             raise ValueError("frozen free-block geometry differs from request budget")
-        allocation_demand = active_upper + pressure.required_blocks
-        oversubscription = allocation_demand - self.resource_budget.kv_pool_blocks
-        if active_upper >= self.resource_budget.kv_pool_blocks:
+        if active_upper >= allocatable_blocks:
             raise ValueError("active request upper bound leaves no safe KV capacity")
-        if allocation_demand < self.resource_budget.kv_pool_blocks:
-            raise ValueError("static KV budget cannot create observable pressure")
-        if oversubscription > self.resource_budget.pressure_reserve_blocks:
-            raise ValueError("static KV pressure exceeds the bounded reserve")
+        if pressure.required_blocks > expected_free:
+            raise ValueError("Pressure allocation exceeds the Native free queue")
+        residual_free = expected_free - pressure.required_blocks
+        if residual_free >= self.resource_budget.pressure_reserve_blocks:
+            raise ValueError("Pressure allocation does not enter the bounded reserve")
 
         if self.execution_authorized:
             raise ValueError("Phase 5E plan must not authorize GPU execution")
@@ -505,6 +531,7 @@ def build_phase5e_review_candidate(git_sha: str) -> Phase5GPUConformancePlan:
     sampling = {
         "temperature": 0.0,
         "max_tokens": 64,
+        "ignore_eos": True,
         "stop": [],
         "include_stop_str_in_output": False,
     }
@@ -521,7 +548,8 @@ def build_phase5e_review_candidate(git_sha: str) -> Phase5GPUConformancePlan:
         ),
         pressure_prompt_tokens=24576,
         required_blocks=1536,
-        expected_free_blocks_before=1536,
+        expected_free_blocks_before=1631,
+        shared_prefix_blocks_across_inflight=32,
         expected_allocated_blocks_by_request=tuple(
             (request_id, 128) for request_id in order[4:]
         ),
@@ -542,6 +570,7 @@ def build_phase5e_review_candidate(git_sha: str) -> Phase5GPUConformancePlan:
         engine_configuration_sha256=canonical_sha256(
             {
                 "max_num_seqs": 4,
+                "max_num_batched_tokens": 8192,
                 "block_size": 16,
                 "kv_pool_blocks": 2048,
                 "max_model_len": 32768,
@@ -554,9 +583,11 @@ def build_phase5e_review_candidate(git_sha: str) -> Phase5GPUConformancePlan:
             minimum_vram_gib=24,
             model_id="Qwen/Qwen2.5-Coder-1.5B-Instruct",
             kv_pool_blocks=2048,
+            reserved_null_blocks=1,
             block_size_tokens=16,
             maximum_context_tokens=32768,
             engine_max_num_seqs=4,
+            engine_max_num_batched_tokens=8192,
             adapter_maximum_native_inflight=4,
             pressure_reserve_blocks=128,
             minimum_post_init_free_vram_gib=2,

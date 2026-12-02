@@ -12,6 +12,7 @@ from .phase5_archive import (
     validate_phase5_evidence_archive,
 )
 from .phase5_formal_manifests import (
+    FORMAL_EVIDENCE_NAMES,
     manifest_sha256,
     validate_run_result_manifest,
 )
@@ -59,7 +60,10 @@ def create_formal_campaign_archive(
     plan = _read_json(root / "campaign-plan.json")
     validate_campaign_plan_identity(plan)
     phase = plan.get("phase")
-    expected_run_counts = {"CALIBRATION": {144}, "FORMAL": {192, 288, 384}}
+    expected_run_counts = {
+        "CALIBRATION": {72},
+        "FORMAL": set(range(96, 193, 12)),
+    }
     if phase not in expected_run_counts or plan.get("run_count") not in expected_run_counts[phase]:
         raise FormalArchiveError("campaign run count is outside the frozen design")
     plan_rows = plan.get("runs")
@@ -89,12 +93,7 @@ def create_formal_campaign_archive(
         "analysis.json",
         "run-index.json",
     }
-    expected_evidence_names = {
-        "planned_events",
-        "native_events",
-        "terminal_events",
-        "exposure_events",
-    }
+    expected_evidence_names = FORMAL_EVIDENCE_NAMES
     status_counts: dict[str, int] = {}
     for raw_row in index_rows:
         assert isinstance(raw_row, Mapping)

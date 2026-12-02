@@ -1,14 +1,15 @@
 """Single-shot native runner wiring for Phase 5E Part A.
 
-The module constructs the pinned AsyncLLM path and binds the Adapter,
-Scheduler, KVCacheManager, BlockPool, allocation watermark, pressure outcome
-reader, controller, gates, and archive.  Importing it never starts a GPU run.
+The production path keeps Adapter/controller/archive duties in the frontend
+and installs Scheduler/KV/BlockPool policy and evidence inside EngineCoreProc
+through the pinned Utility RPC. Importing it never starts a GPU run.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib
 import json
 import os
 import subprocess
@@ -29,10 +30,17 @@ from .phase5_asyncllm_adapter import (
     AsyncLLMNativeAdapter,
     AsyncLLMProtocol,
     PinnedNativeBlockPoolPressureExecutor,
+    ResolvedInprocessNativeCore,
     resolve_pinned_inprocess_native_core,
 )
 from .phase5_gpu_conformance import Phase5GPUConformancePlan
 from .phase5_replay import canonical_sha256
+from .phase5e_engine_core_bridge import (
+    EngineCoreRemoteEvidenceSource,
+    EngineCoreUtilityBridge,
+    RemoteNativePressureExecutor,
+    resolve_async_utility_client,
+)
 from .phase5e_native_evidence_source import (
     RuntimeEventEvidenceSource,
     resolve_runtime_event_reader,
@@ -103,7 +111,7 @@ def install_production_a3_runtime(
         kv_cache_manager=resolved.kv_cache_manager,
         block_pool=resolved.block_pool,
         integration=integration,
-        clock=clock,
+        clock=clock.now,
         event_source=source,
     )
     evidence = RuntimeEventEvidenceSource(
@@ -115,6 +123,101 @@ def install_production_a3_runtime(
     return evidence, report
 
 
+def install_production_native_stack(
+    *,
+    engine: AsyncLLMProtocol,
+    plan: Phase5GPUConformancePlan,
+    integration_factory: Callable[[Phase5ERuntimeEventSource], object],
+    clock: Clock,
+    run_epoch_monotonic: float,
+) -> tuple[RuntimeEventEvidenceSource, Mapping[str, object], AsyncLLMNativeAdapter]:
+    """Legacy in-process test seam; not used by the AsyncMP production entry.
+
+    Its objects have one required dependency order: the integration
+    must exist before Adapter construction, Adapter construction installs the
+    lifecycle proxy, and only then may the same EngineCore be resolved for A3
+    instrumentation and pressure allocation.
+    """
+
+    if not callable(integration_factory):
+        raise TypeError("integration_factory must be callable")
+    source = Phase5ERuntimeEventSource()
+    integration = integration_factory(source)
+    adapter = AsyncLLMNativeAdapter(
+        engine=engine,
+        vllm_version=plan.vllm_version,
+        run_epoch_monotonic=run_epoch_monotonic,
+        clock=clock.now,
+        native_request_identity_observer=integration,
+    )
+    resolved = resolve_pinned_inprocess_native_core(engine)
+    report = install_phase5e_a3_runtime(
+        engine_core=resolved.engine_core,
+        scheduler=resolved.scheduler,
+        kv_cache_manager=resolved.kv_cache_manager,
+        block_pool=resolved.block_pool,
+        integration=integration,
+        clock=clock,
+        event_source=source,
+    )
+    evidence = RuntimeEventEvidenceSource(
+        run_id="P5E-A-01",
+        event_reader=resolve_runtime_event_reader(engine),
+        runtime_installation_report=report,
+        runtime_integration=integration,
+    )
+    _bind_pinned_native_pressure(
+        adapter=adapter,
+        engine=engine,
+        plan=plan,
+        evidence_source=evidence,
+        clock=clock.now,
+        resolved=resolved,
+    )
+    return evidence, report, adapter
+
+
+async def install_engine_core_production_stack(
+    *,
+    engine: AsyncLLMProtocol,
+    plan: Phase5GPUConformancePlan,
+    clock: Clock,
+    run_epoch_monotonic: float,
+) -> tuple[EngineCoreRemoteEvidenceSource, Mapping[str, object], AsyncLLMNativeAdapter]:
+    """Install production policy and evidence inside AsyncMP EngineCore.
+
+    The frontend never resolves Scheduler, KVCacheManager or BlockPool. The
+    utility command is processed by EngineCore's own input loop and returns
+    only a detached installation report.
+    """
+
+    adapter = AsyncLLMNativeAdapter(
+        engine=engine,
+        vllm_version=plan.vllm_version,
+        run_epoch_monotonic=run_epoch_monotonic,
+        clock=clock.now,
+    )
+    bridge = EngineCoreUtilityBridge(resolve_async_utility_client(engine))
+    evidence = await bridge.install(
+        {
+            "schema_version": "phase5e.engine_core_install.v1",
+            "run_id": "P5E-A-01",
+            "git_sha": plan.git_sha,
+            "kv_pool_blocks": plan.resource_budget.kv_pool_blocks,
+            "reserved_null_blocks": plan.resource_budget.reserved_null_blocks,
+            "expected_initial_free_blocks": (plan.resource_budget.allocatable_kv_blocks),
+            "pressure_boundary_id": plan.pressure.boundary_id,
+            "all_logical_request_ids": list(plan.frozen_native_enqueue_order),
+            "first_wave_logical_request_ids": list(plan.frozen_native_enqueue_order[:4]),
+            "algorithm": "CONTROLLED_A3",
+        }
+    )
+    adapter.bind_native_pressure_executor(RemoteNativePressureExecutor(bridge, evidence))
+    validate_runtime_engine_identity(engine=engine, plan=plan)
+    report = evidence.runtime_installation_report()
+    return evidence, report, adapter
+
+
 @dataclass(frozen=True, slots=True)
 class Phase5ENativeAuthorization:
     run_id: str
@@ -123,12 +226,69 @@ class Phase5ENativeAuthorization:
     authorization_sha256: str
 
 
+def claim_native_execution_once(
+    *, freeze_root: Path, authorization: Phase5ENativeAuthorization
+) -> Path:
+    """Atomically consume the reviewed single-run authorization.
+
+    The claim lives beside the immutable freeze so changing an output directory
+    cannot turn one authorization into another GPU attempt.
+    """
+
+    claim_path = freeze_root / ".p5e-a-01-execution-consumed.json"
+    payload = {
+        "schema_version": "phase5e.part_a_execution_consumption.v1",
+        "run_id": authorization.run_id,
+        "git_sha": authorization.git_sha,
+        "execution_manifest_sha256": authorization.execution_manifest_sha256,
+        "authorization_sha256": authorization.authorization_sha256,
+        "automatic_retry_allowed": False,
+    }
+    descriptor = os.open(claim_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        claim_path.unlink(missing_ok=True)
+        raise
+    return claim_path
+
+
+def load_integration_factory(reference: str) -> Callable[[Phase5ERuntimeEventSource], object]:
+    """Load an explicitly reviewed ``module:function`` production factory."""
+
+    module_name, separator, attribute = reference.partition(":")
+    if not separator or not module_name or not attribute:
+        raise Phase5ENativeRunnerError("integration factory must use the module:function form")
+    factory = getattr(importlib.import_module(module_name), attribute, None)
+    if not callable(factory):
+        raise Phase5ENativeRunnerError("integration factory is not callable")
+    return factory
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def validate_reviewed_plan_identity(
+    *, frozen_plan: Mapping[str, object], rebuilt_plan: Mapping[str, object]
+) -> None:
+    """Compare plans by canonical JSON value, not Python container type.
+
+    JSON arrays deserialize as lists while the immutable in-memory plan uses
+    tuples.  Those representations have the same frozen JSON identity; a real
+    value, order, or field difference must still fail closed.
+    """
+
+    if canonical_sha256(frozen_plan) != canonical_sha256(rebuilt_plan):
+        raise Phase5ENativeRunnerError("reviewed plan differs from rebuilt plan")
 
 
 def validate_native_execution_authorization(
@@ -197,6 +357,14 @@ def create_pinned_asyncllm(plan: Phase5GPUConformancePlan) -> AsyncLLMProtocol:
         raise Phase5ENativeRunnerError(
             "VLLM_ENABLE_V1_MULTIPROCESSING=0 is required before engine creation"
         )
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise Phase5ENativeRunnerError(
+            "AsyncLLM must be created before entering the asyncio event loop"
+        )
     import vllm  # type: ignore[import-not-found]
     from vllm.engine.arg_utils import AsyncEngineArgs  # type: ignore[import-not-found]
     from vllm.v1.engine.async_llm import AsyncLLM  # type: ignore[import-not-found]
@@ -206,6 +374,7 @@ def create_pinned_asyncllm(plan: Phase5GPUConformancePlan) -> AsyncLLMProtocol:
     budget = plan.resource_budget
     engine_identity = {
         "max_num_seqs": budget.engine_max_num_seqs,
+        "max_num_batched_tokens": budget.engine_max_num_batched_tokens,
         "block_size": budget.block_size_tokens,
         "kv_pool_blocks": budget.kv_pool_blocks,
         "max_model_len": budget.maximum_context_tokens,
@@ -219,12 +388,17 @@ def create_pinned_asyncllm(plan: Phase5GPUConformancePlan) -> AsyncLLMProtocol:
         tokenizer_revision=plan.tokenizer_revision,
         max_model_len=budget.maximum_context_tokens,
         max_num_seqs=budget.engine_max_num_seqs,
+        max_num_batched_tokens=budget.engine_max_num_batched_tokens,
         block_size=budget.block_size_tokens,
         num_gpu_blocks_override=budget.kv_pool_blocks,
         enable_prefix_caching=True,
         disable_log_stats=False,
     )
-    engine = AsyncLLM.from_engine_args(engine_args, start_engine_loop=True)
+    # Pinned AsyncLLM starts its output handler whenever construction occurs in
+    # a running asyncio loop, independently of this legacy flag.  The caller
+    # therefore constructs the engine synchronously before ``asyncio.run``;
+    # the flag remains false as a second fail-closed statement of intent.
+    engine = AsyncLLM.from_engine_args(engine_args, start_engine_loop=False)
     if getattr(engine, "output_handler", None) is not None:
         engine.shutdown()
         raise Phase5ENativeRunnerError(
@@ -297,12 +471,16 @@ def validate_runtime_engine_identity(*, engine: object, plan: Phase5GPUConforman
     cache = getattr(config, "cache_config", None)
     observed = {
         "max_num_seqs": getattr(scheduler, "max_num_seqs", None),
+        "max_num_batched_tokens": getattr(scheduler, "max_num_batched_tokens", None),
         "max_model_len": getattr(model, "max_model_len", None),
         "block_size": getattr(cache, "block_size", None),
         "kv_pool_blocks": getattr(cache, "num_gpu_blocks_override", None),
     }
     expected = {
         "max_num_seqs": plan.resource_budget.engine_max_num_seqs,
+        "max_num_batched_tokens": (
+            plan.resource_budget.engine_max_num_batched_tokens
+        ),
         "max_model_len": plan.resource_budget.maximum_context_tokens,
         "block_size": plan.resource_budget.block_size_tokens,
         "kv_pool_blocks": plan.resource_budget.kv_pool_blocks,
@@ -330,12 +508,34 @@ def wire_pinned_native_adapter(
         clock=clock,
         native_request_identity_observer=evidence_source.runtime_integration(),
     )
-    validate_runtime_engine_identity(engine=engine, plan=plan)
     resolved = resolve_pinned_inprocess_native_core(engine)
+    _bind_pinned_native_pressure(
+        adapter=adapter,
+        engine=engine,
+        plan=plan,
+        evidence_source=evidence_source,
+        clock=clock,
+        resolved=resolved,
+    )
+    return adapter
+
+
+def _bind_pinned_native_pressure(
+    *,
+    adapter: AsyncLLMNativeAdapter,
+    engine: object,
+    plan: Phase5GPUConformancePlan,
+    evidence_source: Phase5ENativeEvidenceSource,
+    clock: Callable[[], float],
+    resolved: ResolvedInprocessNativeCore,
+) -> None:
+    """Bind same-core identity, allocation watermark and pressure exactly once."""
+
+    validate_runtime_engine_identity(engine=engine, plan=plan)
     initial_free = resolved.block_pool.get_num_free_blocks()
-    if initial_free != plan.resource_budget.kv_pool_blocks:
+    if initial_free != plan.resource_budget.allocatable_kv_blocks:
         raise Phase5ENativeRunnerError(
-            "initial Native BlockPool size differs from frozen 2,048 blocks"
+            "initial allocatable Native BlockPool differs from frozen geometry"
         )
     pressure = PinnedNativeBlockPoolPressureExecutor(
         block_pool=resolved.block_pool,
@@ -346,10 +546,10 @@ def wire_pinned_native_adapter(
         allocation_watermark_reader=build_allocation_watermark_reader(
             adapter=adapter, kv_cache_manager=resolved.kv_cache_manager
         ),
+        execution_context_observer=evidence_source.runtime_integration(),
         clock=clock,
     )
     adapter.bind_native_pressure_executor(pressure)
-    return adapter
 
 
 async def run_phase5e_native_pipeline(
@@ -369,6 +569,7 @@ async def run_phase5e_native_pipeline(
         object,
     ]
     | None = None,
+    prepared_adapter: object | None = None,
 ) -> dict[str, object]:
     """Execute exactly one authorized Part A run and produce immutable evidence."""
 
@@ -416,13 +617,17 @@ async def run_phase5e_native_pipeline(
             "execution_manifest_sha256": authorization.execution_manifest_sha256,
             "authorization_sha256": authorization.authorization_sha256,
             "plan_sha256": plan.sha256,
-            "runtime_installation": dict(
-                evidence_source.runtime_installation_report()
-            ),
+            "runtime_installation": dict(evidence_source.runtime_installation_report()),
             "status": "PASS",
         },
     )
-    if adapter_factory is None:
+    if adapter_factory is not None and prepared_adapter is not None:
+        raise Phase5ENativeRunnerError(
+            "prepared adapter and adapter factory are mutually exclusive"
+        )
+    if prepared_adapter is not None:
+        adapter = prepared_adapter
+    elif adapter_factory is None:
         adapter = wire_pinned_native_adapter(
             engine=engine,
             plan=plan,
@@ -439,9 +644,7 @@ async def run_phase5e_native_pipeline(
             requests=requests,
             adapter=adapter,
             candidate_exposure_evaluator=evidence_source.candidate_exposure_report,
-            retention_input_manifest_provider=(
-                evidence_source.a3_retention_input_manifest
-            ),
+            retention_input_manifest_provider=(evidence_source.a3_retention_input_manifest),
             run_epoch_monotonic=run_epoch_monotonic,
             monotonic=clock,
         )
@@ -454,6 +657,12 @@ async def run_phase5e_native_pipeline(
             )
         except (Exception, asyncio.CancelledError) as cleanup_error:  # noqa: BLE001
             cleanup_errors.append(repr(cleanup_error))
+        refresh = getattr(evidence_source, "refresh", None)
+        if callable(refresh):
+            try:
+                await refresh()
+            except (Exception, asyncio.CancelledError) as cleanup_error:  # noqa: BLE001
+                cleanup_errors.append(f"evidence refresh failed: {cleanup_error!r}")
         try:
             cleanup = await _shutdown_engine(engine, plan.resource_budget.shutdown_grace_seconds)
         except (Exception, asyncio.CancelledError) as cleanup_error:  # noqa: BLE001
@@ -490,6 +699,9 @@ async def run_phase5e_native_pipeline(
             ),
         )
         raise
+    refresh = getattr(evidence_source, "refresh", None)
+    if callable(refresh):
+        await refresh()
     cleanup = await _shutdown_engine(engine, plan.resource_budget.shutdown_grace_seconds)
     _write_json(output_root / "controller-result.json", result.to_dict())
     _write_json(output_root / "native-evidence.json", list(evidence_source.raw_evidence()))

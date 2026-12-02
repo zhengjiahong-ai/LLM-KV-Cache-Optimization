@@ -229,18 +229,23 @@ Forced Release and physical eviction evidence, and releases them through the
 same BlockPool. Calling policy-layer `apply_pressure()` without this allocation
 does not satisfy the contract.
 
-The Boundary also freezes `expected_free_blocks_before=1536`. The executor
-checks this value before calling `get_new_blocks(1536)`. Any different runtime
+The configured pool remains 2,048 blocks. Pinned vLLM 0.27.1 reserves one
+shared null block, leaving 2,047 blocks allocatable to requests. The Boundary
+therefore freezes `expected_free_blocks_before=1535` after the four-request
+512-block upper bound. The executor checks this value before calling
+`get_new_blocks(1536)`. Any different runtime
 free count fails closed before allocation, ensuring the request cannot be
 satisfied solely from an unplanned surplus or silently exceed available blocks.
 
-This controlled path requires pinned in-process EngineCore mode
-(`VLLM_ENABLE_V1_MULTIPROCESSING=0`). A multiprocess `AsyncMPClient` does not
-expose the owned Scheduler/BlockPool object to the frontend, so attempting to
-run this executor in that mode fails preflight rather than crossing process
-ownership unsafely. The executor verifies by object identity that its BlockPool
-is exactly `EngineCore.scheduler.kv_cache_manager.block_pool` and that Adapter,
-Scheduler and KV evidence instrumentation name that same EngineCore.
+This controlled path uses the pinned standard `AsyncLLM` / `AsyncMPClient`
+architecture. A registered `vllm.general_plugins` entry point installs the
+policy, provider and evidence producer inside `EngineCoreProc`. The frontend
+sends only serialized control facts through the pinned Utility RPC and receives
+detached evidence; Scheduler, KVCacheManager and BlockPool objects never cross
+the process boundary. The Pressure command is handled by the EngineCore input
+loop, where the executor verifies by object identity that its BlockPool is
+exactly `EngineCore.scheduler.kv_cache_manager.block_pool` before reading state,
+making the decision, allocating pressure blocks and recording the outcome.
 
 The boundary passes only if:
 
@@ -307,8 +312,10 @@ must demonstrate at least 2 GiB free after engine initialization and before
 fixture submission; this estimate is not a substitute for observed allocation.
 
 The static worst-case measured-wave footprint is
-`4 × (ceil(1984/16) + ceil(64/16)) = 512` blocks. Adding the 1,536-block
-Native allocation consumes exactly the frozen 2,048-block pool. Thus the
+`4 × (ceil(1984/16) + ceil(64/16)) = 512` blocks. Pinned vLLM reserves one
+null block from the configured 2,048-block pool, so 2,047 blocks are
+allocatable. Adding the 1,536-block Native allocation demands 2,048
+allocatable blocks and therefore creates a one-block bounded shortage. Thus the
 configuration reaches the allocation boundary without exceeding it; the
 128-block reserve is a fail-closed ceiling for observed runtime geometry drift,
 not permission to change the frozen request. GPU preflight must still verify the actual BlockPool capacity,
@@ -360,10 +367,19 @@ fixture change requires a new authorization and a new run identity.
 | P5E-G6 Exposure | unique, finite and identity-consistent candidate/plan/outcome evidence |
 | P5E-G7 Cleanup | zero observable RequestState, collector, adapter and Engine leftovers |
 | P5E-G8 Archive | envelope, events, reports and manifest verify against archive SHA-256 |
-| P5E-G9 Retention input | the A3 retention input is complete, internally consistent, bound to the frozen decision boundary and EngineCore identity, and its canonical SHA-256 verifies before pressure or A3 selection |
+| P5E-G9 Retention input | before Pressure, the historical TTL, Retention and Prefix evidence is complete, already observed, temporally ordered and bound to the frozen boundary identity and EngineCore; at actual Pressure, the real event is bound to the same G9 manifest and unchanged runtime-state SHA-256 |
 
 P5E-G9 is evaluated after the measured-wave requests are dispatched and before
-Native Pressure or A3 selection. Failure is fail-closed: A3 is not executed,
+the controlled allocation. Historical TTL Decision, Retention Entry creation
+and Prefix Snapshot timestamps remain unchanged. The pre-Pressure manifest uses
+an independent `g9_observation_timestamp` and explicitly records that the
+actual Pressure event is not yet observed. At allocation entry, the runtime
+records `pressure_observation_timestamp`, verifies event ordering and rejects a
+changed TTL/Retention/Prefix state. The bound runtime-state SHA-256 includes
+the complete TTL input and decision rows, Retention entries, Prefix chains and
+candidate identities. Timestamps are ordered only within the same
+clock domain; the append-only event index supplies cross-domain ordering.
+Failure is fail-closed: A3 is not executed,
 fallback to A1 or Native LRU is forbidden, and missing values are not synthesized.
 The frozen `a3-retention-input-cpu-mock.json` file is a CPU contract fixture only;
 it is not GPU execution evidence.

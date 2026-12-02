@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -20,10 +23,15 @@ from kvopt.workload.phase5e_native_runner import (
     Phase5ENativeAuthorization,
     Phase5ENativeRunnerError,
     build_allocation_watermark_reader,
+    claim_native_execution_once,
     create_pinned_asyncllm,
+    install_engine_core_production_stack,
     install_production_a3_runtime,
+    install_production_native_stack,
+    load_integration_factory,
     resolve_production_evidence_source,
     run_phase5e_native_pipeline,
+    validate_reviewed_plan_identity,
     validate_runtime_engine_identity,
 )
 from kvopt.workload.phase5e_native_runtime import Phase5ERuntimeEventSource
@@ -200,6 +208,42 @@ def _authorization():
     )
 
 
+def test_single_execution_claim_is_bound_to_freeze_not_output_directory(
+    tmp_path: Path,
+) -> None:
+    authorization = _authorization()
+    claim = claim_native_execution_once(
+        freeze_root=tmp_path, authorization=authorization
+    )
+    payload = json.loads(claim.read_text(encoding="utf-8"))
+    assert payload["authorization_sha256"] == authorization.authorization_sha256
+    assert payload["automatic_retry_allowed"] is False
+    with pytest.raises(FileExistsError):
+        claim_native_execution_once(
+            freeze_root=tmp_path, authorization=authorization
+        )
+
+
+def test_reviewed_plan_identity_uses_canonical_json_semantics() -> None:
+    validate_reviewed_plan_identity(
+        frozen_plan={"requests": ["r1", "r2"], "geometry": [["r1", 128]]},
+        rebuilt_plan={"requests": ("r1", "r2"), "geometry": (("r1", 128),)},
+    )
+
+    with pytest.raises(Phase5ENativeRunnerError, match="reviewed plan differs"):
+        validate_reviewed_plan_identity(
+            frozen_plan={"requests": ["r1", "r2"]},
+            rebuilt_plan={"requests": ("r2", "r1")},
+        )
+
+
+def test_integration_factory_reference_fails_closed() -> None:
+    with pytest.raises(Phase5ENativeRunnerError, match="module:function"):
+        load_integration_factory("not-a-reference")
+    with pytest.raises(Phase5ENativeRunnerError, match="not callable"):
+        load_integration_factory("json:decoder")
+
+
 def test_allocation_watermark_uses_internal_request_block_tables() -> None:
     reader = build_allocation_watermark_reader(
         adapter=_IdentityAdapter(),  # type: ignore[arg-type]
@@ -212,6 +256,93 @@ def test_engine_creation_requires_inprocess_vllm_before_import(monkeypatch) -> N
     monkeypatch.delenv("VLLM_ENABLE_V1_MULTIPROCESSING", raising=False)
     with pytest.raises(Phase5ENativeRunnerError, match="MULTIPROCESSING"):
         create_pinned_asyncllm(build_phase5e_review_candidate("a" * 40))
+
+
+def _install_fake_vllm_engine_modules(monkeypatch, *, output_handler: object):
+    captured = {}
+
+    class FakeAsyncEngineArgs:
+        def __init__(self, **kwargs) -> None:
+            captured["engine_args"] = kwargs
+
+    class FakeEngine:
+        def __init__(self) -> None:
+            self.output_handler = output_handler
+            self.closed = False
+
+        def shutdown(self) -> None:
+            self.closed = True
+
+    engine = FakeEngine()
+
+    class FakeAsyncLLM:
+        @classmethod
+        def from_engine_args(cls, engine_args, *, start_engine_loop):
+            captured["from_engine_args"] = {
+                "engine_args": engine_args,
+                "start_engine_loop": start_engine_loop,
+            }
+            return engine
+
+    vllm = ModuleType("vllm")
+    vllm.__version__ = "0.27.1"  # type: ignore[attr-defined]
+    engine_package = ModuleType("vllm.engine")
+    arg_utils = ModuleType("vllm.engine.arg_utils")
+    arg_utils.AsyncEngineArgs = FakeAsyncEngineArgs  # type: ignore[attr-defined]
+    v1_package = ModuleType("vllm.v1")
+    v1_engine_package = ModuleType("vllm.v1.engine")
+    async_llm = ModuleType("vllm.v1.engine.async_llm")
+    async_llm.AsyncLLM = FakeAsyncLLM  # type: ignore[attr-defined]
+    for name, module in (
+        ("vllm", vllm),
+        ("vllm.engine", engine_package),
+        ("vllm.engine.arg_utils", arg_utils),
+        ("vllm.v1", v1_package),
+        ("vllm.v1.engine", v1_engine_package),
+        ("vllm.v1.engine.async_llm", async_llm),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+    return engine, captured
+
+
+def test_engine_creation_defers_output_handler_until_proxy_installation(monkeypatch) -> None:
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+    engine, captured = _install_fake_vllm_engine_modules(
+        monkeypatch, output_handler=None
+    )
+
+    result = create_pinned_asyncllm(build_phase5e_review_candidate("a" * 40))
+
+    assert result is engine
+    assert captured["from_engine_args"]["start_engine_loop"] is False
+    assert engine.closed is False
+
+
+def test_engine_creation_rejects_output_handler_started_despite_deferred_flag(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+    engine, captured = _install_fake_vllm_engine_modules(
+        monkeypatch, output_handler=object()
+    )
+
+    with pytest.raises(Phase5ENativeRunnerError, match="output handler started"):
+        create_pinned_asyncllm(build_phase5e_review_candidate("a" * 40))
+
+    assert captured["from_engine_args"]["start_engine_loop"] is False
+    assert engine.closed is True
+
+
+def test_engine_creation_rejects_construction_inside_running_event_loop(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+
+    async def create_inside_loop() -> None:
+        with pytest.raises(Phase5ENativeRunnerError, match="before entering"):
+            create_pinned_asyncllm(build_phase5e_review_candidate("a" * 40))
+
+    asyncio.run(create_inside_loop())
 
 
 def test_production_evidence_source_is_never_implicitly_mocked() -> None:
@@ -277,6 +408,147 @@ def test_production_runtime_uses_one_source_for_integration_and_evaluator(
     assert evidence.raw_evidence() == ()
 
 
+def test_production_stack_installs_proxy_before_resolving_native_core(
+    monkeypatch,
+) -> None:
+    order = []
+    engine = type("Engine", (), {"engine_core": object()})()
+    resolved = type(
+        "Resolved",
+        (),
+        {
+            "engine_core": object(),
+            "scheduler": object(),
+            "kv_cache_manager": object(),
+            "block_pool": object(),
+        },
+    )()
+
+    class Integration:
+        def bind_request_identity(self, **_kwargs) -> None:
+            return None
+
+    class Adapter:
+        def __init__(
+            self, *, engine, native_request_identity_observer, clock, **_kwargs
+        ):
+            order.append("adapter_proxy")
+            assert isinstance(native_request_identity_observer, Integration)
+            assert callable(clock)
+            assert clock() == 0.0
+            engine.engine_core = "installed-proxy"
+
+    def resolve(observed_engine):
+        order.append("resolve_core")
+        assert observed_engine.engine_core == "installed-proxy"
+        return resolved
+
+    def install(**kwargs):
+        order.append("install_runtime")
+        source = kwargs["event_source"]
+        report = {"status": "PASS", "same_engine_core": True}
+        source._mark_installed(report, kwargs["integration"])
+        return report
+
+    def bind_pressure(**kwargs):
+        order.append("bind_pressure")
+        assert kwargs["resolved"] is resolved
+        assert callable(kwargs["clock"])
+        assert kwargs["clock"]() == 0.0
+
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner.AsyncLLMNativeAdapter", Adapter
+    )
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner.resolve_pinned_inprocess_native_core",
+        resolve,
+    )
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner.install_phase5e_a3_runtime", install
+    )
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner.resolve_runtime_event_reader",
+        lambda _engine: lambda: (),
+    )
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner._bind_pinned_native_pressure",
+        bind_pressure,
+    )
+
+    evidence, report, adapter = install_production_native_stack(
+        engine=engine,
+        plan=build_phase5e_review_candidate("a" * 40),
+        integration_factory=lambda _source: Integration(),
+        clock=FakeClock(),
+        run_epoch_monotonic=1.0,
+    )
+
+    assert report["status"] == "PASS"
+    assert isinstance(adapter, Adapter)
+    assert evidence.raw_evidence() == ()
+    assert order == [
+        "adapter_proxy",
+        "resolve_core",
+        "install_runtime",
+        "bind_pressure",
+    ]
+
+
+def test_engine_core_production_stack_adapts_clock_protocol_to_callable(
+    monkeypatch,
+) -> None:
+    observed: dict[str, object] = {}
+
+    class Adapter:
+        def __init__(self, *, clock, **_kwargs):
+            observed["clock"] = clock
+
+        def bind_native_pressure_executor(self, executor) -> None:
+            observed["executor"] = executor
+
+    class Evidence:
+        def runtime_installation_report(self):
+            return {"status": "PASS"}
+
+    class Bridge:
+        def __init__(self, _client) -> None:
+            pass
+
+        async def install(self, contract):
+            observed["contract"] = contract
+            return Evidence()
+
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner.AsyncLLMNativeAdapter", Adapter
+    )
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner.EngineCoreUtilityBridge", Bridge
+    )
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner.resolve_async_utility_client",
+        lambda _engine: object(),
+    )
+    monkeypatch.setattr(
+        "kvopt.workload.phase5e_native_runner.validate_runtime_engine_identity",
+        lambda **_kwargs: None,
+    )
+
+    async def run() -> None:
+        clock = FakeClock(7.0)
+        evidence, report, _adapter = await install_engine_core_production_stack(
+            engine=object(),
+            plan=build_phase5e_review_candidate("a" * 40),
+            clock=clock,
+            run_epoch_monotonic=7.0,
+        )
+        assert evidence.runtime_installation_report() == report
+        adapter_clock = observed["clock"]
+        assert callable(adapter_clock)
+        assert adapter_clock() == 7.0
+
+    asyncio.run(run())
+
+
 def test_live_engine_configuration_must_equal_frozen_geometry() -> None:
     plan = build_phase5e_review_candidate("a" * 40)
     engine = type(
@@ -287,7 +559,11 @@ def test_live_engine_configuration_must_equal_frozen_geometry() -> None:
                 "Config",
                 (),
                 {
-                    "scheduler_config": type("Scheduler", (), {"max_num_seqs": 4})(),
+                    "scheduler_config": type(
+                        "Scheduler",
+                        (),
+                        {"max_num_seqs": 4, "max_num_batched_tokens": 8192},
+                    )(),
                     "model_config": type("Model", (), {"max_model_len": 32768})(),
                     "cache_config": type(
                         "Cache",

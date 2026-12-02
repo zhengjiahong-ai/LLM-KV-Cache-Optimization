@@ -68,6 +68,23 @@ class NativeRequestIdentityObserver(Protocol):
     ) -> None: ...
 
 
+class NativePressureExecutorProtocol(Protocol):
+    def arm(
+        self,
+        request: NativePressureAllocationRequest,
+        *,
+        expected_inflight_request_ids: tuple[str, ...],
+    ) -> object: ...
+
+    def execute(
+        self,
+        request: NativePressureAllocationRequest,
+        *,
+        expected_inflight_request_ids: tuple[str, ...],
+        actual_inflight_request_ids: tuple[str, ...],
+    ) -> PressureExecutionEvidence | object: ...
+
+
 class NativeTerminalKind(StrEnum):
     NATURAL = "NATURAL_CORE_TERMINAL"
     ABORT_CONFIRMED = "ABORT_CONFIRMED"
@@ -239,6 +256,7 @@ class PinnedNativeBlockPoolPressureExecutor:
     allocation_watermark_reader: Callable[
         [tuple[str, ...]], Mapping[str, int]
     ] | None = None
+    execution_context_observer: object | None = None
     clock: Callable[[], float] = time.monotonic
 
     def execute(
@@ -290,16 +308,31 @@ class PinnedNativeBlockPoolPressureExecutor:
             )
         allocated: list[NativeKVCacheBlockProtocol] = []
         after_allocation = before
-        evidence: Mapping[str, object]
+        block_ids: tuple[int, ...] = ()
+        observer = self.execution_context_observer
+        begin_pressure = getattr(observer, "begin_pressure_context", None)
+        end_pressure = getattr(observer, "end_pressure_context", None)
+        if not callable(begin_pressure) or not callable(end_pressure):
+            raise AsyncLLMAdapterError(
+                "Native Pressure execution context observer is unavailable"
+            )
+        begin_pressure(
+            boundary_id=request.boundary_id,
+            stage_id="P5E_PART_A_NATIVE_PRESSURE",
+            pressure_request_id=f"pressure:{request.boundary_id}",
+        )
         try:
             allocated = self.block_pool.get_new_blocks(request.required_blocks)
             block_ids = tuple(int(block.block_id) for block in allocated)
             after_allocation = self.block_pool.get_num_free_blocks()
-            evidence = self.evidence_reader(request.boundary_id, block_ids)
         finally:
-            if allocated:
-                self.block_pool.free_blocks(allocated)
+            try:
+                if allocated:
+                    self.block_pool.free_blocks(allocated)
+            finally:
+                end_pressure()
         after_release = self.block_pool.get_num_free_blocks()
+        evidence = self.evidence_reader(request.boundary_id, block_ids)
         forced = evidence.get("forced_release_decision_ids")
         evicted = evidence.get("native_evicted_block_ids")
         if not isinstance(forced, (list, tuple)) or not all(
@@ -359,8 +392,9 @@ class AsyncLLMNativeAdapter:
         clock: Callable[[], float] = time.monotonic,
         frontend_has_internal_request: Callable[[str], bool] | None = None,
         verified_abort_confirmation_sources: frozenset[str] = frozenset(),
-        native_pressure_executor: PinnedNativeBlockPoolPressureExecutor | None = None,
+        native_pressure_executor: NativePressureExecutorProtocol | None = None,
         native_request_identity_observer: NativeRequestIdentityObserver | None = None,
+        collector_request_id_fallback_to_external: bool = False,
     ) -> None:
         validate_pinned_asyncllm(engine, vllm_version=vllm_version)
         self._engine = engine
@@ -406,6 +440,9 @@ class AsyncLLMNativeAdapter:
                 "native_request_identity_observer must provide bind_request_identity"
             )
         self._native_request_identity_observer = native_request_identity_observer
+        self._collector_request_id_fallback_to_external = (
+            collector_request_id_fallback_to_external
+        )
         self._records: dict[str, _RequestLifecycle] = {}
         self._by_external: dict[str, _RequestLifecycle] = {}
         self._by_internal: dict[str, _RequestLifecycle] = {}
@@ -423,7 +460,7 @@ class AsyncLLMNativeAdapter:
         self._core_proxy = install_pinned_engine_core_lifecycle_proxy(engine, self)
 
     def bind_native_pressure_executor(
-        self, executor: PinnedNativeBlockPoolPressureExecutor
+        self, executor: NativePressureExecutorProtocol
     ) -> None:
         """Bind the one verified pressure path before any request is submitted."""
 
@@ -487,10 +524,17 @@ class AsyncLLMNativeAdapter:
                 params=spec.params,
                 arrival_time=started,
             )
-            internal_id = _identity(
-                getattr(collector, "request_id", None),
-                "collector internal request_id",
-            )
+            collector_request_id = getattr(collector, "request_id", None)
+            if (
+                collector_request_id is None
+                and self._collector_request_id_fallback_to_external
+            ):
+                internal_id = spec.external_request_id
+            else:
+                internal_id = _identity(
+                    collector_request_id,
+                    "collector internal request_id",
+                )
             returned = _timestamp(self._clock(), "dispatch return")
             async with self._lock:
                 if internal_id in self._by_internal:
@@ -634,11 +678,16 @@ class AsyncLLMNativeAdapter:
             )
             if set(actual) != set(expected_inflight_request_ids):
                 raise AsyncLLMAdapterError("Pressure Adapter inflight set mismatch")
-            result = self._native_pressure_executor.execute(
+            pending = self._native_pressure_executor.execute(
                 request,
                 expected_inflight_request_ids=expected_inflight_request_ids,
                 actual_inflight_request_ids=actual,
             )
+            result = await pending if inspect.isawaitable(pending) else pending
+            if not isinstance(result, PressureExecutionEvidence):
+                raise AsyncLLMAdapterError(
+                    "Native Pressure executor returned invalid evidence"
+                )
             self._event(
                 None,
                 LifecycleEventKind.NATIVE_PRESSURE_ALLOCATED,
@@ -652,6 +701,27 @@ class AsyncLLMNativeAdapter:
                 },
             )
             return result
+
+    async def arm_native_pressure(
+        self,
+        request: NativePressureAllocationRequest,
+        *,
+        expected_inflight_request_ids: tuple[str, ...],
+    ) -> None:
+        """Pre-register a EngineCore-local Pressure boundary before wave two."""
+
+        if self._native_pressure_executor is None:
+            raise AsyncLLMAdapterError("Native Pressure executor is not configured")
+        arm = getattr(self._native_pressure_executor, "arm", None)
+        if not callable(arm):
+            # The in-process executor is retained for CPU/interface fixtures.
+            return
+        pending = arm(
+            request,
+            expected_inflight_request_ids=expected_inflight_request_ids,
+        )
+        if inspect.isawaitable(pending):
+            await pending
 
     async def abort(self, logical_request_id: str) -> None:
         record = self._record(logical_request_id)

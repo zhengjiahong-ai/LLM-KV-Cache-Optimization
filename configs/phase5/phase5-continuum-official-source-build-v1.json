@@ -1,0 +1,36 @@
+{
+  "build_mode": "FROZEN_SOURCE_BUILD",
+  "compiled_extensions": {
+    "vllm/_C.abi3.so": "0b6141b71e35b62f9c497271572929d868526c56aa9ba469d7d88d5474dff90c",
+    "vllm/_flashmla_C.abi3.so": "4b70bfa52233b34857bb8beea2a984c50a0598bb4a708a40ed465e45b849687a",
+    "vllm/_moe_C.abi3.so": "e153733d3694dd3d4fcfed8d64527b1dead050f1d1dded8f937caa36cad9f117",
+    "vllm/cumem_allocator.abi3.so": "55acbb2c0ac170cbadabf76569663c78cb51561bd57acb60fada9a60237890b6",
+    "vllm/vllm_flash_attn/_vllm_fa2_C.abi3.so": "f58c34a9484a919ff3b28c01b764ea87a1f2243853d29645f02db1926676a594",
+    "vllm/vllm_flash_attn/_vllm_fa3_C.abi3.so": "2d707e030f278b78388a74195c11bf51e8703db98ce264a9981cfbaba47010ea"
+  },
+  "cuda_compiler": "12.4",
+  "dependency_revisions": {
+    "flashmla": "a757314c04eedd166e329e846c820eb1bdd702de",
+    "flashmla_cutlass": "afa1772203677c5118fcd82537a9c8fefbcc7008",
+    "vllm_flash_attention": "ee4d25bd84e0cbc7e0b9b9685085fd5db2dcb62a",
+    "vllm_flash_attention_composable_kernel": "888317e698e9803c62bd38568abc9e05d7709f33",
+    "vllm_flash_attention_cutlass": "62750a2b75c802660e4894434dc55e839f322277"
+  },
+  "python_dependency_versions": {
+    "tokenizers": "0.21.4",
+    "transformers": "4.55.2"
+  },
+  "distribution_version": "0.1.dev9+g316a58794.cu124",
+  "execution_authorized": false,
+  "gpu": "NVIDIA GeForce RTX 4090 D",
+  "import_validation": "PASS",
+  "incompatible_precompiled_vllm_c_sha256": "9c24110f72d1164798dad90bcfa3f682dd229a11d5370a79f56b9e7e602e9fc3",
+  "review_archive_sha256": "e574daaef5faea57491d5810532c9b1accd8bdaf20a815f1491797fdb67f740e",
+  "runtime_version": "0.1.dev9+g316a58794",
+  "schema_version": "phase5.continuum_official_source_build.v1",
+  "source_revision": "316a58794a6ff86b216e579b74fd56ed0c5a911f",
+  "status": "READY_FOR_REPLACEMENT_AUTHORIZATION",
+  "system_id": "CONTINUUM_OFFICIAL",
+  "torch_cuda": "12.8",
+  "torch_version": "2.8.0+cu128"
+}

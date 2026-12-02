@@ -51,6 +51,10 @@ class _Adapter:
             selected_candidate_id=order[0],
             scores=scores,
             ordered_candidate_ids=order,
+            simulated_native_victim_sequences={
+                "x": (1,),
+                "y": (2,),
+            },
             simulated_native_victim_block_ids=(1,) if not self.reverse else (2,),
             branch="STEP_2",
             fell_back=False,
@@ -68,6 +72,7 @@ def test_three_candidates_share_one_snapshot_and_report_divergence() -> None:
         ),
     )
     assert report["status"] == "PASS"
+    assert report["a0_baseline_selection"] == "x"
     assert report["pairwise_selection_divergence"]["A1_ORIGINAL_vs_A3_SUFFIX"]
     assert report["algorithmic_benefit_claim"] == "NOT_ESTABLISHED"
 
