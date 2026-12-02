@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "phase5.dual_stratum_formal_protocol.v2.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "protocol_id",
+    "status",
+    "execution_authorized",
+    "systems",
+    "strata",
+    "hypotheses",
+    "metrics",
+    "mechanism_framework",
+    "campaign",
+    "statistical_binding",
+    "asset_bindings",
+    "claim_boundaries",
+    "authorization"
+  ],
+  "properties": {
+    "schema_version": {"const": "phase5.dual_stratum_formal_protocol.v2"},
+    "protocol_id": {"type": "string", "minLength": 1},
+    "status": {"enum": ["ENGINEERING_CANDIDATE", "M4_M6_REVIEWED", "M1_FROZEN", "SUPERSEDED"]},
+    "execution_authorized": {"const": false},
+    "systems": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "strata": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "interpretation", "program_count", "calibration_group_ids", "formal_group_ids", "programs_per_group", "timing_semantics"],
+        "properties": {
+          "id": {"enum": ["SWE_BENCH", "BFCL_DERIVED_CONTROLLED_TIMING"]},
+          "interpretation": {"type": "string", "minLength": 1},
+          "program_count": {"type": "integer", "minimum": 1},
+          "calibration_group_ids": {"type": "array", "minItems": 4, "maxItems": 4, "uniqueItems": true, "items": {"type": "string"}},
+          "formal_group_ids": {"type": "array", "minItems": 8, "maxItems": 8, "uniqueItems": true, "items": {"type": "string"}},
+          "programs_per_group": {"const": 4},
+          "timing_semantics": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "hypotheses": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["primary", "secondary", "exploratory", "system_reference"],
+      "properties": {
+        "primary": {"const": ["A3_vs_A0"]},
+        "secondary": {"const": ["A1_vs_A0", "DVA_vs_A3"]},
+        "exploratory": {"const": ["DVA_vs_A0", "A1_vs_A3"]},
+        "system_reference": {"const": ["NATIVE_vs_A0", "OFFICIAL_vs_A0"]}
+      }
+    },
+    "metrics": {"type": "object"},
+    "mechanism_framework": {"type": "object"},
+    "campaign": {"type": "object"},
+    "statistical_binding": {"type": "object"},
+    "asset_bindings": {"type": "object"},
+    "claim_boundaries": {"type": "object"},
+    "authorization": {"type": "object"}
+  }
+}

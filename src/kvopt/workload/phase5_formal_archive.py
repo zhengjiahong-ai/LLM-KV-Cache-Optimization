@@ -61,8 +61,8 @@ def create_formal_campaign_archive(
     validate_campaign_plan_identity(plan)
     phase = plan.get("phase")
     expected_run_counts = {
-        "CALIBRATION": {72},
-        "FORMAL": set(range(96, 193, 12)),
+        "CALIBRATION": {72, 144},
+        "FORMAL": set(range(96, 193, 12)) | {192},
     }
     if phase not in expected_run_counts or plan.get("run_count") not in expected_run_counts[phase]:
         raise FormalArchiveError("campaign run count is outside the frozen design")
