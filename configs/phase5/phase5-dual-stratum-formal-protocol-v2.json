@@ -1,7 +1,7 @@
 {
   "schema_version": "phase5.dual_stratum_formal_protocol.v2",
   "protocol_id": "phase5-dual-stratum-six-system-v2",
-  "status": "M4_M6_REVIEWED",
+  "status": "M1_FROZEN",
   "execution_authorized": false,
   "systems": [
     "NATIVE",
