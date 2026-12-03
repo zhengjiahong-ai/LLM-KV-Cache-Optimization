@@ -1,6 +1,6 @@
 # Phase 5 Dual-Stratum M6 Engineering Adaptation
 
-**Status:** M4/M6 joint acceptance passed; ready for M1 read-only review
+**Status:** M1_FROZEN — M4/M6 joint acceptance passed
 **GPU execution:** not authorized
 **Formal execution:** not authorized
 
@@ -105,12 +105,20 @@ freezes the resource ceiling, existing measured SWE timing and the BFCL
 controlled-timing pilot/execution estimate must populate the per-System,
 per-Stratum budget inputs. No extra dataset construction is required.
 
-## Remaining joint-review inputs
+## M1 protocol freeze
 
-The final M4 SAP is byte-exactly bound and M4 has accepted the implemented
-mapping. The remaining work is M1 read-only confirmation, protocol freeze and
-an explicit execution decision. GPU execution remains prohibited until M1
-issues a new execution authorization.
+M1 completed read-only confirmation and froze the dual-stratum protocol as
+`M1_FROZEN`. This is a protocol freeze only:
+
+```text
+PROTOCOL_STATUS = M1_FROZEN
+EXECUTION_AUTHORIZED = false
+GPU_CAMPAIGN = NOT_AUTHORIZED
+FORMAL_EXECUTION = NOT_AUTHORIZED
+```
+
+The freeze does not authorize GPU execution. A separate explicit M1 execution
+authorization is still required before any campaign starts.
 
 ## M4 conditional-review closure
 
