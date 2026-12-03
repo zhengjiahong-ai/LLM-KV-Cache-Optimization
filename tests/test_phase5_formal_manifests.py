@@ -7,6 +7,10 @@ from pathlib import Path
 import pytest
 
 from kvopt.workload.phase5_dual_stratum_protocol import SAP_SHA256, SAP_VERSION
+from kvopt.workload.phase5_formal_first import (
+    FORMAL_FIRST_SAP_SHA256,
+    FORMAL_FIRST_SAP_VERSION,
+)
 from kvopt.workload.phase5_formal_manifests import (
     Phase5ManifestError,
     build_archive_envelope,
@@ -134,7 +138,13 @@ def test_run_input_binds_protocol_contract_workload_and_runtime() -> None:
     assert manifest["execution_authorized"] is True
 
 
-def test_dual_stratum_v2_manifest_binds_final_sap_and_analysis_identity() -> None:
+@pytest.mark.parametrize(
+    ("sap_version", "sap_sha256"),
+    ((SAP_VERSION, SAP_SHA256), (FORMAL_FIRST_SAP_VERSION, FORMAL_FIRST_SAP_SHA256)),
+)
+def test_dual_stratum_v2_manifest_binds_final_sap_and_analysis_identity(
+    sap_version: str, sap_sha256: str
+) -> None:
     manifest = build_run_input_manifest(
         bundle=_ready_bundle(),
         run_id="p5f-bfcl-g04-r1-a3",
@@ -162,8 +172,8 @@ def test_dual_stratum_v2_manifest_binds_final_sap_and_analysis_identity() -> Non
         preheat_mode="NONE",
         runner_version="runner-v2",
         evaluator_version="evaluator-v2",
-        sap_sha256=SAP_SHA256,
-        sap_version=SAP_VERSION,
+        sap_sha256=sap_sha256,
+        sap_version=sap_version,
         analysis_role="EVALUATION",
         right_censoring_status="CONTROLLED_SYNTHETIC_NOT_NATURAL_TERMINATION",
     )
@@ -189,7 +199,7 @@ def test_dual_stratum_v2_manifest_binds_final_sap_and_analysis_identity() -> Non
 
 
 def test_dual_stratum_manifest_rejects_well_formed_but_wrong_sap_hash() -> None:
-    with pytest.raises(Phase5ManifestError, match="SAP SHA-256 mismatch"):
+    with pytest.raises(Phase5ManifestError, match="SAP identity mismatch"):
         build_run_input_manifest(
             bundle=_ready_bundle(),
             run_id="p5f-bfcl-g04-r1-a3",

@@ -1,6 +1,6 @@
 # Phase 5 Formal-First M6 Engineering Adaptation
 
-**Status:** engineering candidate complete; awaiting byte-exact M4 SAP v1.1 binding and joint review
+**Status:** byte-exact M4 SAP v1.1 bound; awaiting joint M4/M6 review
 
 **GPU execution:** not authorized
 
@@ -26,9 +26,11 @@ to a post-hoc power claim. SWE Calibration variance cannot substitute for BFCL
 variance. Insufficient power may limit the final claim but does not stop the
 collection of the frozen 192 Formal runs.
 
-The exact tests and claim decisions remain owned by M4 SAP v1.1. Until the SAP
-Markdown and its SHA-256 are available, the protocol status is
-`ENGINEERING_CANDIDATE_AWAITING_M4_SAP_V1_1`; plan materialization fails closed.
+The exact tests and claim decisions remain owned by M4 SAP v1.1. The byte-exact
+SAP is bound as SHA-256
+`6ee55e300d20b66a661e6db4eb0e97131b8ca20050aa729c6b56f8a0049df4d3`.
+The protocol remains non-executable pending joint review, M1 Freeze and a
+separate authorization bound to the final Execution Manifest.
 
 ## Resource envelope
 
@@ -48,9 +50,6 @@ its SAP v1 binding remain unchanged for provenance and reproducibility.
 
 ## Remaining freeze conditions
 
-1. Add the byte-exact M4 SAP v1.1 document and SHA-256.
-2. Replace the pending binding in the v3 protocol and advance it through joint
-   M4/M6 review.
-3. Bind Manifest, Evaluator and Archive validation to that exact digest.
-4. Produce one unified Freeze and obtain M1 authorization bound to its Execution
+1. Complete joint M4/M6 review of the exact v1.1 binding.
+2. Produce one unified Freeze and obtain M1 authorization bound to its Execution
    Manifest before any GPU process starts.

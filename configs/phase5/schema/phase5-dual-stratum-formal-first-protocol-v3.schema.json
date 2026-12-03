@@ -7,7 +7,7 @@
   "properties": {
     "schema_version": {"const": "phase5.dual_stratum_formal_first_protocol.v3"},
     "protocol_id": {"const": "phase5-dual-stratum-formal-first-v3"},
-    "status": {"enum": ["ENGINEERING_CANDIDATE_AWAITING_M4_SAP_V1_1", "M4_M6_REVIEWED", "M1_FROZEN"]},
+    "status": {"enum": ["ENGINEERING_CANDIDATE_AWAITING_M4_SAP_V1_1", "ENGINEERING_CANDIDATE_SAP_V1_1_BOUND", "M4_M6_REVIEWED", "M1_FROZEN"]},
     "execution_authorized": {"const": false},
     "systems": {"type": "array", "minItems": 6, "maxItems": 6, "uniqueItems": true, "items": {"type": "string"}},
     "strata": {
@@ -28,18 +28,36 @@
     "historical_calibration_provenance": {"type": "object"},
     "statistical_binding": {
       "type": "object", "additionalProperties": false,
-      "required": ["owner", "status", "sap_version", "sap_sha256", "primary", "strata_pooled_as_iid", "formal_n_per_stratum", "calibration_power_gate_for_data_collection", "bfcl_prior_power_guarantee", "post_hoc_power_claim_allowed"],
+      "required": ["owner", "status", "sap_version", "sap_sha256", "sap_status", "primary", "primary_test", "primary_family", "primary_multiplicity", "secondary_family", "secondary_multiplicity", "exploratory_multiplicity", "system_reference_multiplicity", "stratum_model", "interaction", "small_sample", "covariance", "right_censoring", "confirmatory_set", "strata_pooled_as_iid", "formal_n_per_stratum", "calibration_power_gate_for_data_collection", "bfcl_prior_power_guarantee", "post_hoc_power_claim_allowed", "swe_historical_calibration_identity", "bfcl_calibration_status", "swe_variance_substitutes_for_bfcl", "engineering_output_shape_frozen"],
       "properties": {
         "owner": {"const": "M4"},
         "status": {"enum": ["AWAITING_M4_SAP_V1_1", "FINAL_M4_BINDING"]},
         "sap_version": {"const": "phase5.dual-stratum-sap.v1.1"},
         "sap_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "sap_status": {"const": "FINAL_M4_BINDING"},
         "primary": {"const": "A3_vs_A0"},
+        "primary_test": {"const": "TWO_SIDED_PAIRED_T_GROUP_LEVEL"},
+        "primary_family": {"const": ["SWE_BENCH:A3_vs_A0", "BFCL_DERIVED_CONTROLLED_TIMING:A3_vs_A0"]},
+        "primary_multiplicity": {"const": "HOLM_ACROSS_TWO_STRATA"},
+        "secondary_family": {"const": ["A1_vs_A0", "DVA_vs_A3"]},
+        "secondary_multiplicity": {"const": "HOLM_WITHIN_FOUR_TESTS_HIERARCHICAL"},
+        "exploratory_multiplicity": {"const": "BH_FDR_0_05"},
+        "system_reference_multiplicity": {"const": "HOLM_FOUR_TESTS"},
+        "stratum_model": {"const": "SEPARATE_RANDOM_GROUP_MODELS_NO_POOLING"},
+        "interaction": {"const": "BFCL_MINUS_SWE_WELCH_DESCRIPTIVE"},
+        "small_sample": {"const": "PAIRED_T_PERMUTATION_BOOTSTRAP_NO_Z"},
+        "covariance": {"const": "SWE_HISTORICAL_RANK_LE_3_BFCL_FORMAL_RANK_LE_7"},
+        "right_censoring": {"const": "OBSERVED_TURNS_NO_IMPUTATION"},
+        "confirmatory_set": {"const": ["SWE_BENCH:A3_vs_A0", "BFCL_DERIVED_CONTROLLED_TIMING:A3_vs_A0"]},
         "strata_pooled_as_iid": {"const": false},
         "formal_n_per_stratum": {"const": 8},
         "calibration_power_gate_for_data_collection": {"const": false},
         "bfcl_prior_power_guarantee": {"const": false},
-        "post_hoc_power_claim_allowed": {"const": false}
+        "post_hoc_power_claim_allowed": {"const": false},
+        "swe_historical_calibration_identity": {"const": "EXISTING_SWE_72_RUN_CALIBRATION_ARCHIVES_AND_MANIFESTS"},
+        "bfcl_calibration_status": {"const": "CANCELLED_NOT_EXECUTED"},
+        "swe_variance_substitutes_for_bfcl": {"const": false},
+        "engineering_output_shape_frozen": {"const": true}
       }
     },
     "claim_boundaries": {"type": "object"},

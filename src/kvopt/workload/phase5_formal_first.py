@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -21,13 +22,19 @@ from kvopt.profiling.phase5_formal_analysis import SYSTEM_IDS
 from .phase5_campaign_plan import balanced_latin_square
 from .phase5_dual_stratum_protocol import (
     BFCL_FORMAL_GROUPS,
+    COVARIANCE_CONTRASTS,
     HYPOTHESIS_TIERS,
     STRATA,
+    _covariance_matrix,
+    _formal_group_differences,
+    _matrix_rank,
+    _symmetric_eigenvalues,
     analyze_dual_stratum_formal_groups,
 )
 from .phase5_replay import canonical_sha256
 
 FORMAL_FIRST_SAP_VERSION = "phase5.dual-stratum-sap.v1.1"
+FORMAL_FIRST_SAP_SHA256 = "6ee55e300d20b66a661e6db4eb0e97131b8ca20050aa729c6b56f8a0049df4d3"
 FORMAL_FIRST_PLAN_SCHEMA = "phase5.dual_stratum_formal_first_campaign_plan.v3"
 SWE_FORMAL_GROUPS = tuple(f"SWE_G{index:02d}" for index in range(5, 13))
 FORMAL_GROUPS = {
@@ -109,11 +116,13 @@ def validate_formal_first_protocol(
             bytes.fromhex(sap_sha256)
         except ValueError as error:
             raise FormalFirstProtocolError("final SAP digest is not hexadecimal") from error
+        if sap_sha256 != FORMAL_FIRST_SAP_SHA256:
+            raise FormalFirstProtocolError("protocol SAP v1.1 SHA-256 differs from M4 binding")
         if sap_path is None:
             raise FormalFirstProtocolError("final SAP binding requires byte-exact SAP input")
         if hashlib.sha256(sap_path.read_bytes()).hexdigest() != sap_sha256:
             raise FormalFirstProtocolError("SAP v1.1 byte identity mismatch")
-        validation_status = "PASS_FINAL_M4_BINDING_GPU_NOT_AUTHORIZED"
+        validation_status = "PASS_FINAL_M4_BINDING_M4_M6_REVIEW_PENDING_GPU_NOT_AUTHORIZED"
     else:
         raise FormalFirstProtocolError("unknown SAP binding status")
     return {
@@ -247,18 +256,56 @@ def analyze_formal_first_groups(
     not claim prospective BFCL power and it never substitutes SWE variance.
     """
 
-    if not isinstance(sap_sha256, str) or len(sap_sha256) != 64:
-        raise FormalFirstProtocolError("Formal analysis requires SAP v1.1 SHA-256")
-    try:
-        bytes.fromhex(sap_sha256)
-    except ValueError as error:
-        raise FormalFirstProtocolError("SAP v1.1 digest is not hexadecimal") from error
+    if sap_sha256 != FORMAL_FIRST_SAP_SHA256:
+        raise FormalFirstProtocolError("Formal analysis SAP v1.1 SHA-256 mismatch")
     legacy = analyze_dual_stratum_formal_groups(
         rows,
         calibration_report=None,
         bootstrap_resamples=bootstrap_resamples,
         bootstrap_seed=bootstrap_seed,
     )
+    differences, _ = _formal_group_differences(rows)
+    formal_covariance: dict[str, object] = {}
+    for stratum in STRATA:
+        differences[stratum]["DVA_vs_A1"] = [
+            dva - a1
+            for dva, a1 in zip(
+                differences[stratum]["DVA_vs_A0"],
+                differences[stratum]["A1_vs_A0"],
+                strict=True,
+            )
+        ]
+        if any(len(differences[stratum][contrast]) != 8 for contrast in COVARIANCE_CONTRASTS):
+            formal_covariance[stratum] = {
+                "source": "FORMAL_GROUP_DIFFERENCES",
+                "status": "NOT_EVALUABLE_INCOMPLETE",
+                "rank_limit": 7,
+                "direct_inverse_permitted": False,
+            }
+            continue
+        vectors = [
+            [differences[stratum][contrast][index] for contrast in COVARIANCE_CONTRASTS]
+            for index in range(8)
+        ]
+        covariance = _covariance_matrix(vectors)
+        eigenvalues = _symmetric_eigenvalues(covariance)
+        spectral_scale = max(1.0, max(abs(value) for value in eigenvalues))
+        tolerance = max(1.0e-12, 8.0 * math.ulp(1.0) * spectral_scale)
+        rank = _matrix_rank(covariance)
+        if min(eigenvalues) < -tolerance or rank > 7:
+            raise FormalFirstProtocolError("Formal contrast covariance failed PSD/rank screening")
+        formal_covariance[stratum] = {
+            "source": "FORMAL_GROUP_DIFFERENCES",
+            "contrast_order": list(COVARIANCE_CONTRASTS),
+            "contrast_covariance_8x8": covariance,
+            "covariance_rank": rank,
+            "rank_limit": 7,
+            "covariance_eigenvalues": eigenvalues,
+            "covariance_min_eigenvalue": min(eigenvalues),
+            "covariance_psd_tolerance": tolerance,
+            "covariance_psd_status": "PASS_EIGENVALUE_CHECK",
+            "direct_inverse_permitted": False,
+        }
     primary_family_complete = bool(legacy["primary_family_complete"])
     for stratum in STRATA:
         output = legacy["strata"][stratum]
@@ -281,6 +328,12 @@ def analyze_formal_first_groups(
                 ),
                 "primary_supported": supported,
                 "claim_status": "PRIMARY_SUPPORTED" if supported else "PRIMARY_NOT_CONFIRMED",
+                "primary_power_context": (
+                    "HISTORICAL_CONTEXT_ONLY_NOT_EXECUTION_GATE"
+                    if stratum == "SWE_BENCH"
+                    else "NO_PRIOR_CALIBRATION_NO_PRIOR_80_PCT_POWER"
+                ),
+                "power_context_limited": stratum == "BFCL_DERIVED_CONTROLLED_TIMING",
             }
         )
         output["primary_supported"] = supported
@@ -307,8 +360,41 @@ def analyze_formal_first_groups(
             "swe_variance_used_for_bfcl": False,
             "bfcl_prior_80_percent_power_guarantee": False,
             "post_hoc_power_claim_emitted": False,
+            "post_hoc_power_computed": False,
+            "swe_historical_power_context": "RETAINED_NOT_RELABELLED_NOT_EXECUTION_GATE",
+            "bfcl_prior_power": "NOT_ESTABLISHED",
+            "swe_variance_source": "HISTORICAL_CALIBRATION_CONTEXT",
+            "bfcl_variance_source": "FORMAL_GROUP_DIFFERENCES",
+            "covariance_sources": {
+                "SWE_BENCH": "HISTORICAL_CALIBRATION_RANK_LE_3_CONTEXT_ONLY",
+                "BFCL_DERIVED_CONTROLLED_TIMING": "FORMAL_GROUP_DIFFERENCES_RANK_LE_7_PSD_SCREENED",
+            },
+            "formal_covariance_by_stratum": formal_covariance,
             "confirmatory_decisions_emitted": primary_family_complete,
             "sap_binding": "FORMAL_FIRST_V1_1",
         }
     )
     return legacy
+
+
+def formal_first_power_context() -> dict[str, object]:
+    """Return the non-gating, non-substituting SAP v1.1 power contract."""
+
+    return {
+        "schema_version": "phase5.formal_first_power_context.v1",
+        "calibration_power_gate_for_data_collection": False,
+        "SWE_BENCH": {
+            "calibration_identity": "EXISTING_SWE_72_RUN_CALIBRATION_ARCHIVES_AND_MANIFESTS",
+            "status": "HISTORICAL_CONTEXT_ONLY",
+            "retroactively_relabelled": False,
+            "formal_variance_source": "FORMAL_GROUP_DIFFERENCES",
+        },
+        "BFCL_DERIVED_CONTROLLED_TIMING": {
+            "calibration_status": "CANCELLED_NOT_EXECUTED",
+            "prior_power": "NOT_ESTABLISHED",
+            "post_hoc_power_computed": False,
+            "formal_variance_source": "FORMAL_GROUP_DIFFERENCES",
+        },
+        "swe_variance_substitutes_for_bfcl": False,
+        "execution_authorization_effect": "NONE",
+    }

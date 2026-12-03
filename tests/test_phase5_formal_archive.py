@@ -20,6 +20,10 @@ from kvopt.workload.phase5_formal_archive import (
     FormalArchiveError,
     create_formal_campaign_archive,
 )
+from kvopt.workload.phase5_formal_first import (
+    FORMAL_GROUPS,
+    materialize_formal_first_campaign_plan,
+)
 from kvopt.workload.phase5_formal_manifests import build_run_result_manifest
 from kvopt.workload.phase5_replay import canonical_sha256
 
@@ -202,4 +206,31 @@ def test_dual_stratum_archive_rejects_well_formed_but_wrong_sap_hash(
         create_formal_campaign_archive(
             source_root=root,
             archive_path=tmp_path / "wrong-sap.tar.gz",
+        )
+
+
+def test_formal_first_archive_requires_exact_v1_1_hash(tmp_path: Path) -> None:
+    protocol = json.loads(
+        (
+            Path(__file__).resolve().parents[1]
+            / "configs/phase5/phase5-dual-stratum-formal-first-protocol-v3.json"
+        ).read_text(encoding="utf-8")
+    )
+    groups = {group for values in FORMAL_GROUPS.values() for group in values}
+    plan = materialize_formal_first_campaign_plan(
+        protocol=protocol,
+        workload_seal_sha256_by_group={group: "a" * 64 for group in groups},
+        arrival_sha256_by_group={group: "b" * 64 for group in groups},
+        protocol_sha256="c" * 64,
+    )
+    plan["sap_sha256"] = "0" * 64
+    payload = dict(plan)
+    payload.pop("plan_sha256")
+    plan["plan_sha256"] = canonical_sha256(payload)
+    root = tmp_path / "formal-first-wrong-sap"
+    _write_json(root / "campaign-plan.json", plan)
+    with pytest.raises(FormalArchiveError, match="SAP SHA-256 mismatch"):
+        create_formal_campaign_archive(
+            source_root=root,
+            archive_path=tmp_path / "formal-first-wrong-sap.tar.gz",
         )

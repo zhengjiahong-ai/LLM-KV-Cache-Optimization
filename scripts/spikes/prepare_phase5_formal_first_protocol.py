@@ -26,6 +26,7 @@ def main() -> int:
     validation = validate_formal_first_protocol(
         repository / "configs/phase5/phase5-dual-stratum-formal-first-protocol-v3.json",
         repository / "configs/phase5/schema/phase5-dual-stratum-formal-first-protocol-v3.schema.json",
+        sap_path=repository / "docs/experiments/phase5-dual-stratum-sap-v1.1.md",
     )
     durations = {
         stratum: {system: arguments.planning_seconds_per_run for system in SYSTEM_IDS}
@@ -46,7 +47,7 @@ def main() -> int:
         "resource_planning": budget,
         "gpu_execution_authorized": False,
         "formal_execution_authorized": False,
-        "remaining_freeze_condition": "BYTE_EXACT_M4_SAP_V1_1_AND_M1_MANIFEST_AUTHORIZATION",
+        "remaining_freeze_condition": "M4_M6_JOINT_REVIEW_AND_M1_MANIFEST_AUTHORIZATION",
     }
     report = {**payload, "report_sha256": canonical_sha256(payload)}
     arguments.output.parent.mkdir(parents=True, exist_ok=True)

@@ -9,6 +9,7 @@ import pytest
 from kvopt.profiling.phase5_formal_analysis import SYSTEM_IDS
 from kvopt.workload.phase5_dual_stratum_protocol import STRATA
 from kvopt.workload.phase5_formal_first import (
+    FORMAL_FIRST_SAP_SHA256,
     FORMAL_GROUPS,
     FormalFirstProtocolError,
     analyze_formal_first_groups,
@@ -20,6 +21,7 @@ from kvopt.workload.phase5_formal_first import (
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = ROOT / "configs/phase5/phase5-dual-stratum-formal-first-protocol-v3.json"
 SCHEMA = ROOT / "configs/phase5/schema/phase5-dual-stratum-formal-first-protocol-v3.schema.json"
+SAP = ROOT / "docs/experiments/phase5-dual-stratum-sap-v1.1.md"
 
 
 def _digest(value: str) -> str:
@@ -27,9 +29,10 @@ def _digest(value: str) -> str:
 
 
 def test_candidate_retains_history_and_schedules_only_192_formal_runs() -> None:
-    report = validate_formal_first_protocol(PROTOCOL, SCHEMA)
+    report = validate_formal_first_protocol(PROTOCOL, SCHEMA, sap_path=SAP)
     protocol = report["protocol"]
-    assert report["status"] == "PASS_ENGINEERING_CANDIDATE_AWAITING_M4_SAP_V1_1"
+    assert report["status"] == "PASS_FINAL_M4_BINDING_M4_M6_REVIEW_PENDING_GPU_NOT_AUTHORIZED"
+    assert report["sap_sha256"] == FORMAL_FIRST_SAP_SHA256
     assert protocol["campaign"]["planned_gpu_runs"] == 192
     assert protocol["campaign"]["calibration"]["new_gpu_runs"] == 0
     assert protocol["campaign"]["calibration"]["swe_historical_runs"] == 72
@@ -39,7 +42,9 @@ def test_candidate_retains_history_and_schedules_only_192_formal_runs() -> None:
 
 
 def test_pending_sap_binding_cannot_materialize_formal_plan() -> None:
-    protocol = validate_formal_first_protocol(PROTOCOL, SCHEMA)["protocol"]
+    protocol = copy.deepcopy(validate_formal_first_protocol(PROTOCOL, SCHEMA, sap_path=SAP)["protocol"])
+    protocol["statistical_binding"]["status"] = "AWAITING_M4_SAP_V1_1"
+    protocol["statistical_binding"]["sap_sha256"] = None
     groups = {group for values in FORMAL_GROUPS.values() for group in values}
     with pytest.raises(FormalFirstProtocolError, match="final M4 SAP"):
         materialize_formal_first_campaign_plan(
@@ -51,9 +56,7 @@ def test_pending_sap_binding_cannot_materialize_formal_plan() -> None:
 
 
 def test_final_sap_binding_materializes_exact_six_system_matrix() -> None:
-    protocol = copy.deepcopy(validate_formal_first_protocol(PROTOCOL, SCHEMA)["protocol"])
-    protocol["statistical_binding"]["status"] = "FINAL_M4_BINDING"
-    protocol["statistical_binding"]["sap_sha256"] = _digest("sap-v1.1")
+    protocol = copy.deepcopy(validate_formal_first_protocol(PROTOCOL, SCHEMA, sap_path=SAP)["protocol"])
     groups = {group for values in FORMAL_GROUPS.values() for group in values}
     plan = materialize_formal_first_campaign_plan(
         protocol=protocol,
@@ -114,11 +117,17 @@ def test_formal_first_evaluator_does_not_use_calibration_power_gate() -> None:
                     )
     report = analyze_formal_first_groups(
         rows,
-        sap_sha256=_digest("sap-v1.1"),
+        sap_sha256=FORMAL_FIRST_SAP_SHA256,
         bootstrap_resamples=50,
         bootstrap_seed=7,
     )
     assert report["calibration_power_gate_applied"] is False
     assert report["bfcl_prior_80_percent_power_guarantee"] is False
     assert report["swe_variance_used_for_bfcl"] is False
+    assert all(
+        row["covariance_rank"] <= 7
+        and row["covariance_psd_status"] == "PASS_EIGENVALUE_CHECK"
+        and row["source"] == "FORMAL_GROUP_DIFFERENCES"
+        for row in report["formal_covariance_by_stratum"].values()
+    )
     assert report["strata"]["BFCL_DERIVED_CONTROLLED_TIMING"]["contrasts"]["A3_vs_A0"]["prospective_power_status"] == "NOT_ESTABLISHED_NO_BFCL_GPU_CALIBRATION"

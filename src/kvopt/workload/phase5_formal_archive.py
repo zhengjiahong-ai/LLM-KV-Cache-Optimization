@@ -12,6 +12,11 @@ from .phase5_archive import (
     validate_phase5_evidence_archive,
 )
 from .phase5_dual_stratum_protocol import SAP_SHA256, SAP_VERSION
+from .phase5_formal_first import (
+    FORMAL_FIRST_PLAN_SCHEMA,
+    FORMAL_FIRST_SAP_SHA256,
+    FORMAL_FIRST_SAP_VERSION,
+)
 from .phase5_formal_manifests import (
     FORMAL_EVIDENCE_NAMES,
     manifest_sha256,
@@ -61,7 +66,12 @@ def create_formal_campaign_archive(
     plan = _read_json(root / "campaign-plan.json")
     validate_campaign_plan_identity(plan)
     phase = plan.get("phase")
-    dual_stratum = plan.get("schema_version") == "phase5.dual_stratum_campaign_plan.v2"
+    plan_schema = plan.get("schema_version")
+    dual_stratum = plan_schema in {
+        "phase5.dual_stratum_campaign_plan.v2",
+        FORMAL_FIRST_PLAN_SCHEMA,
+    }
+    formal_first = plan_schema == FORMAL_FIRST_PLAN_SCHEMA
     expected_run_counts = {
         "CALIBRATION": {72, 144},
         "FORMAL": set(range(96, 193, 12)) | {192},
@@ -69,14 +79,18 @@ def create_formal_campaign_archive(
     if phase not in expected_run_counts or plan.get("run_count") not in expected_run_counts[phase]:
         raise FormalArchiveError("campaign run count is outside the frozen design")
     if dual_stratum:
-        expected = 144 if phase == "CALIBRATION" else 192
+        expected = 192 if formal_first else 144 if phase == "CALIBRATION" else 192
         if plan.get("run_count") != expected:
             raise FormalArchiveError("dual-stratum archive requires the complete 144/192 design")
-        if plan.get("sap_version") != SAP_VERSION:
+        expected_version = FORMAL_FIRST_SAP_VERSION if formal_first else SAP_VERSION
+        expected_sha256 = FORMAL_FIRST_SAP_SHA256 if formal_first else SAP_SHA256
+        if plan.get("sap_version") != expected_version:
             raise FormalArchiveError("dual-stratum archive SAP version mismatch")
         sap_sha256 = plan.get("sap_sha256")
-        if sap_sha256 != SAP_SHA256:
+        if sap_sha256 != expected_sha256:
             raise FormalArchiveError("dual-stratum archive SAP SHA-256 mismatch")
+        if formal_first and phase != "FORMAL":
+            raise FormalArchiveError("Formal-First archive cannot contain Calibration")
     plan_rows = plan.get("runs")
     assert isinstance(plan_rows, list)
     expected_run_ids = {
