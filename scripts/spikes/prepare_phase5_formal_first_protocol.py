@@ -47,7 +47,9 @@ def main() -> int:
         "resource_planning": budget,
         "gpu_execution_authorized": False,
         "formal_execution_authorized": False,
-        "remaining_freeze_condition": "M4_M6_JOINT_REVIEW_AND_M1_MANIFEST_AUTHORIZATION",
+        "m4_m6_joint_acceptance": "PASS",
+        "m1_submission_ready": True,
+        "remaining_freeze_condition": "M1_FREEZE_AND_EXECUTION_MANIFEST_AUTHORIZATION",
     }
     report = {**payload, "report_sha256": canonical_sha256(payload)}
     arguments.output.parent.mkdir(parents=True, exist_ok=True)

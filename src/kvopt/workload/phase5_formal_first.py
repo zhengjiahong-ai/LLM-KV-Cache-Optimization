@@ -122,7 +122,12 @@ def validate_formal_first_protocol(
             raise FormalFirstProtocolError("final SAP binding requires byte-exact SAP input")
         if hashlib.sha256(sap_path.read_bytes()).hexdigest() != sap_sha256:
             raise FormalFirstProtocolError("SAP v1.1 byte identity mismatch")
-        validation_status = "PASS_FINAL_M4_BINDING_M4_M6_REVIEW_PENDING_GPU_NOT_AUTHORIZED"
+        protocol_status = protocol["status"]
+        validation_status = (
+            "PASS_M4_M6_REVIEWED_READY_FOR_M1_FREEZE_GPU_NOT_AUTHORIZED"
+            if protocol_status == "M4_M6_REVIEWED"
+            else "PASS_FINAL_M4_BINDING_M4_M6_REVIEW_PENDING_GPU_NOT_AUTHORIZED"
+        )
     else:
         raise FormalFirstProtocolError("unknown SAP binding status")
     return {

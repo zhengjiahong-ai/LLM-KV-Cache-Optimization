@@ -1,6 +1,6 @@
 # Phase 5 Formal-First M6 Engineering Adaptation
 
-**Status:** byte-exact M4 SAP v1.1 bound; awaiting joint M4/M6 review
+**Status:** M4/M6 jointly reviewed; ready for M1 read-only Freeze review
 
 **GPU execution:** not authorized
 
@@ -29,8 +29,8 @@ collection of the frozen 192 Formal runs.
 The exact tests and claim decisions remain owned by M4 SAP v1.1. The byte-exact
 SAP is bound as SHA-256
 `6ee55e300d20b66a661e6db4eb0e97131b8ca20050aa729c6b56f8a0049df4d3`.
-The protocol remains non-executable pending joint review, M1 Freeze and a
-separate authorization bound to the final Execution Manifest.
+The protocol remains non-executable pending M1 Freeze and a separate
+authorization bound to the final Execution Manifest.
 
 ## Resource envelope
 
@@ -50,6 +50,5 @@ its SAP v1 binding remain unchanged for provenance and reproducibility.
 
 ## Remaining freeze conditions
 
-1. Complete joint M4/M6 review of the exact v1.1 binding.
-2. Produce one unified Freeze and obtain M1 authorization bound to its Execution
+1. Produce one unified Freeze and obtain M1 authorization bound to its Execution
    Manifest before any GPU process starts.
