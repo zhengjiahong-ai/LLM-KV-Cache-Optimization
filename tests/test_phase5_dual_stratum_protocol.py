@@ -105,16 +105,37 @@ def _formal_rows():
 def test_protocol_binds_exact_dual_strata_and_hypothesis_hierarchy() -> None:
     report = _validated()
     protocol = report["protocol"]
-    assert report["status"] == "PASS_M4_M6_REVIEWED_GPU_NOT_AUTHORIZED"
+    assert report["status"] == "PASS_M1_FROZEN_GPU_NOT_AUTHORIZED"
     assert report["sap_sha256"] == hashlib.sha256(SAP.read_bytes()).hexdigest()
     assert protocol["execution_authorized"] is False
-    assert protocol["status"] == "M4_M6_REVIEWED"
+    assert protocol["status"] == "M1_FROZEN"
     assert protocol["campaign"]["planned_total_runs"] == 336
     bfcl = next(row for row in protocol["strata"] if row["id"] == STRATA[1])
     assert tuple(bfcl["calibration_group_ids"]) == BFCL_CALIBRATION_GROUPS
     assert tuple(bfcl["formal_group_ids"]) == BFCL_FORMAL_GROUPS
     assert protocol["hypotheses"]["primary"] == ["A3_vs_A0"]
     assert protocol["statistical_binding"]["status"] == "FINAL_M4_BINDING"
+
+
+def test_protocol_validator_accepts_jointly_reviewed_state_before_freeze(
+    tmp_path: Path,
+) -> None:
+    frozen_text = (
+        CONFIG / "phase5-dual-stratum-formal-protocol-v2.json"
+    ).read_text(encoding="utf-8")
+    reviewed_text = frozen_text.replace(
+        '"status": "M1_FROZEN"', '"status": "M4_M6_REVIEWED"', 1
+    )
+    reviewed_protocol = tmp_path / "reviewed-protocol.json"
+    reviewed_protocol.write_text(reviewed_text, encoding="utf-8")
+    report = validate_dual_stratum_protocol(
+        reviewed_protocol,
+        CONFIG / "schema" / "phase5-dual-stratum-formal-protocol-v2.schema.json",
+        sap_path=SAP,
+    )
+    assert report["status"] == "PASS_M4_M6_REVIEWED_GPU_NOT_AUTHORIZED"
+    assert report["protocol"]["status"] == "M4_M6_REVIEWED"
+    assert report["protocol"]["execution_authorized"] is False
 
 
 @pytest.mark.parametrize("phase,expected", [("CALIBRATION", 144), ("FORMAL", 192)])
