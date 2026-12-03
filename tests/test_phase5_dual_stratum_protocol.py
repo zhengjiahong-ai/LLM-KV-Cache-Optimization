@@ -105,9 +105,10 @@ def _formal_rows():
 def test_protocol_binds_exact_dual_strata_and_hypothesis_hierarchy() -> None:
     report = _validated()
     protocol = report["protocol"]
-    assert report["status"] == "PASS_FINAL_SAP_BOUND_GPU_NOT_AUTHORIZED"
+    assert report["status"] == "PASS_M4_M6_REVIEWED_GPU_NOT_AUTHORIZED"
     assert report["sap_sha256"] == hashlib.sha256(SAP.read_bytes()).hexdigest()
     assert protocol["execution_authorized"] is False
+    assert protocol["status"] == "M4_M6_REVIEWED"
     assert protocol["campaign"]["planned_total_runs"] == 336
     bfcl = next(row for row in protocol["strata"] if row["id"] == STRATA[1])
     assert tuple(bfcl["calibration_group_ids"]) == BFCL_CALIBRATION_GROUPS

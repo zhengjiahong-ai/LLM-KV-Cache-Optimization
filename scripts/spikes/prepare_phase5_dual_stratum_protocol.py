@@ -49,7 +49,7 @@ def main() -> int:
     budget = project_dual_stratum_gpu_budget(ceiling)
     payload = {
         "schema_version": "phase5.dual_stratum_engineering_preparation.v2",
-        "status": "PASS_ENGINEERING_READY_FOR_M4_M6_JOINT_REVIEW",
+        "status": "PASS_M4_M6_JOINT_ACCEPTANCE_M1_SUBMISSION_READY",
         "protocol_sha256": validation["protocol_sha256"],
         "schema_sha256": validation["schema_sha256"],
         "sap_sha256": validation["sap_sha256"],
@@ -62,6 +62,9 @@ def main() -> int:
         "resource_planning_upper_bound": budget,
         "resource_note": "61.6 GPU-hours is a 600-second-per-run planning ceiling including the sole 10% reserve, not an authorization or empirical p95 estimate.",
         "m4_statistical_binding": validation["protocol"]["statistical_binding"]["status"],
+        "protocol_status": validation["protocol"]["status"],
+        "m4_m6_joint_acceptance": "PASS",
+        "m1_submission_ready": True,
         "gpu_execution_authorized": False,
         "formal_execution_authorized": False,
     }

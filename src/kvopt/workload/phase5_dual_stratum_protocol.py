@@ -138,12 +138,14 @@ def validate_dual_stratum_protocol(
             raise DualStratumProtocolError("SAP Markdown SHA-256 differs from M4 sidecar")
     if protocol["execution_authorized"] is not False:
         raise DualStratumProtocolError("engineering candidate cannot authorize execution")
+    if protocol["status"] != "M4_M6_REVIEWED":
+        raise DualStratumProtocolError("dual-stratum protocol lacks joint M4/M6 acceptance")
     return {
         "protocol": protocol,
         "protocol_sha256": hashlib.sha256(protocol_path.read_bytes()).hexdigest(),
         "schema_sha256": hashlib.sha256(schema_path.read_bytes()).hexdigest(),
         "sap_sha256": SAP_SHA256,
-        "status": "PASS_FINAL_SAP_BOUND_GPU_NOT_AUTHORIZED",
+        "status": "PASS_M4_M6_REVIEWED_GPU_NOT_AUTHORIZED",
     }
 
 

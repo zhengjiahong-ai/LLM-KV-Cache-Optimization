@@ -1,6 +1,6 @@
 # Phase 5 Dual-Stratum M6 Engineering Adaptation
 
-**Status:** final M4 SAP bound; M6 engineering integration under joint review
+**Status:** M4/M6 joint acceptance passed; ready for M1 read-only review
 **GPU execution:** not authorized
 **Formal execution:** not authorized
 
@@ -107,11 +107,10 @@ per-Stratum budget inputs. No extra dataset construction is required.
 
 ## Remaining joint-review inputs
 
-The final M4 SAP is now byte-exactly bound. The remaining work is limited to
-M4 review of the implemented field mapping, complete CPU/Mock regression,
-resource-budget finalization from accepted runtime evidence, and the joint
-M4/M6 acceptance report. GPU execution remains prohibited until M1 accepts the
-unified package and issues a new execution authorization.
+The final M4 SAP is byte-exactly bound and M4 has accepted the implemented
+mapping. The remaining work is M1 read-only confirmation, protocol freeze and
+an explicit execution decision. GPU execution remains prohibited until M1
+issues a new execution authorization.
 
 ## M4 conditional-review closure
 
