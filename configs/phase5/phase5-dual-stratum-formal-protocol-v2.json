@@ -1,0 +1,111 @@
+{
+  "schema_version": "phase5.dual_stratum_formal_protocol.v2",
+  "protocol_id": "phase5-dual-stratum-six-system-v2",
+  "status": "M1_FROZEN",
+  "execution_authorized": false,
+  "systems": [
+    "NATIVE",
+    "CONTINUUM_OFFICIAL",
+    "CONTINUUM_ADAPTED",
+    "A1_ORIGINAL",
+    "A3_SUFFIX",
+    "DVA_ER_V1"
+  ],
+  "strata": [
+    {
+      "id": "SWE_BENCH",
+      "interpretation": "SWE-bench Verified multi-turn software-engineering replay",
+      "program_count": 48,
+      "calibration_group_ids": ["SWE_G01", "SWE_G02", "SWE_G03", "SWE_G04"],
+      "formal_group_ids": ["SWE_G05", "SWE_G06", "SWE_G07", "SWE_G08", "SWE_G09", "SWE_G10", "SWE_G11", "SWE_G12"],
+      "programs_per_group": 4,
+      "timing_semantics": "FROZEN_SWE_REPLAY_ARRIVAL_AND_OBSERVED_TOOL_GAPS"
+    },
+    {
+      "id": "BFCL_DERIVED_CONTROLLED_TIMING",
+      "interpretation": "BFCL Derived controlled-timing replay; no natural-delay or natural-termination generalization",
+      "program_count": 88,
+      "calibration_group_ids": ["BFCL_DERIVED_G02", "BFCL_DERIVED_G10", "BFCL_DERIVED_G14", "BFCL_DERIVED_G19"],
+      "formal_group_ids": ["BFCL_DERIVED_G04", "BFCL_DERIVED_G05", "BFCL_DERIVED_G12", "BFCL_DERIVED_G13", "BFCL_DERIVED_G16", "BFCL_DERIVED_G17", "BFCL_DERIVED_G21", "BFCL_DERIVED_G22"],
+      "programs_per_group": 4,
+      "timing_semantics": "DETERMINISTIC_CONSTANT_1S_V1_CONTROLLED_TIMING"
+    }
+  ],
+  "hypotheses": {
+    "primary": ["A3_vs_A0"],
+    "secondary": ["A1_vs_A0", "DVA_vs_A3"],
+    "exploratory": ["DVA_vs_A0", "A1_vs_A3"],
+    "system_reference": ["NATIVE_vs_A0", "OFFICIAL_vs_A0"]
+  },
+  "metrics": {
+    "primary": "recomputed_tokens_E_minus_C",
+    "secondary": ["recomputed_tokens_N_minus_C", "cache_reuse_ratio_C_over_E", "cache_reuse_ratio_C_over_N"],
+    "serving": ["ttft_ms", "request_latency_p50_ms", "request_latency_p95_ms", "throughput_requests_per_second", "throughput_tokens_per_second", "completion_time_ms"],
+    "resources": ["gpu_memory_peak_mib", "policy_overhead_ms_per_decision", "wall_time_seconds", "archive_bytes"],
+    "independent_unit": "WORKLOAD_GROUP",
+    "request_program_turn_repeat_are_not_independent": true
+  },
+  "mechanism_framework": {
+    "levels": ["M0_CANDIDATE_EXPOSURE", "M1_SELECTION_DIVERGENCE", "M2_PREDICTED_VICTIM_DIVERGENCE", "M3_ACTUAL_PHYSICAL_EVICTION", "M4_DOWNSTREAM_RECOMPUTE", "M5_SYSTEM_EFFECT"],
+    "required_to_collect": true,
+    "positive_difference_required_to_continue": false,
+    "negative_and_null_results_are_valid": true
+  },
+  "campaign": {
+    "calibration": {"groups_total": 8, "groups_per_stratum": 4, "systems": 6, "repeats": 3, "runs": 144},
+    "formal": {"groups_total": 16, "groups_per_stratum": 8, "systems": 6, "repeats": 2, "runs": 192},
+    "planned_total_runs": 336,
+    "new_engine_per_run": true,
+    "new_process_per_run": true,
+    "cross_run_cache_reuse": false,
+    "balanced_execution_order": true
+  },
+  "statistical_binding": {
+    "owner": "M4",
+    "status": "FINAL_M4_BINDING",
+    "sap_version": "phase5.dual-stratum-sap.v1",
+    "sap_sha256": "74bb4eded77686866a56e3afb0d28bb98d19b142f319efbef1ef30ef20d4fb89",
+    "sap_status": "FINAL_M4_BINDING",
+    "primary_test": "TWO_SIDED_PAIRED_T_GROUP_LEVEL",
+    "primary_family": ["SWE_BENCH:A3_vs_A0", "BFCL_DERIVED_CONTROLLED_TIMING:A3_vs_A0"],
+    "primary_multiplicity": "HOLM_ACROSS_TWO_STRATA",
+    "secondary_family": ["A1_vs_A0", "DVA_vs_A3"],
+    "secondary_multiplicity": "HOLM_WITHIN_FOUR_TESTS_HIERARCHICAL",
+    "exploratory_multiplicity": "BH_FDR_0_05",
+    "system_reference_multiplicity": "HOLM_FOUR_TESTS",
+    "stratum_model": "SEPARATE_RANDOM_GROUP_MODELS_NO_POOLING",
+    "interaction": "BFCL_MINUS_SWE_WELCH_DESCRIPTIVE",
+    "small_sample": "PAIRED_T_PERMUTATION_BOOTSTRAP_NO_Z",
+    "covariance": "PER_STRATUM_PSD_RANK_LE_3",
+    "right_censoring": "OBSERVED_TURNS_NO_IMPUTATION",
+    "confirmatory_set": ["SWE_BENCH:A3_vs_A0", "BFCL_DERIVED_CONTROLLED_TIMING:A3_vs_A0"],
+    "formal_n_per_stratum": 8,
+    "pool_strata_as_iid": false,
+    "engineering_output_shape_frozen": true
+  },
+  "asset_bindings": {
+    "swe_membership": "EXISTING_FROZEN_48_PROGRAM_ASSET_NO_MUTATION",
+    "bfcl_qualified_parent_programs": 88,
+    "bfcl_candidate_group_capacity": 22,
+    "bfcl_calibration_manifest_sha256": "9f68ac4e9ae092dae6669268fe3a6d5c5381a12524ee5c45aa1d860f0f064452",
+    "bfcl_formal_manifest_sha256": "adfe39077051aa735e8f808b3ae6c6ee0401a6f9f5e1def3802448b096938298",
+    "bfcl_partition_audit_sha256": "482a70ab907dbc5131d8ae11995a07ebe45e455e0acc2b65e123cdc78952ec9f",
+    "resampling_allowed": false,
+    "group_member_mutation_allowed": false
+  },
+  "claim_boundaries": {
+    "swe_and_bfcl_are_distinct_strata": true,
+    "bfcl_natural_timing_claim": false,
+    "bfcl_natural_termination_claim": false,
+    "calibration_is_formal_evidence": false,
+    "system_reference_is_algorithm_only_claim": false
+  },
+  "authorization": {
+    "engineering_adaptation": true,
+    "cpu_mock_tests": true,
+    "gpu_campaign": false,
+    "formal_execution": false,
+    "requires_m4_m6_joint_acceptance": true,
+    "requires_m1_freeze": true
+  }
+}
