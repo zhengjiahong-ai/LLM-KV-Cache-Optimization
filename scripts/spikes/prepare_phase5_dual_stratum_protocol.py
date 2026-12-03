@@ -24,7 +24,10 @@ def main() -> int:
     repository = arguments.repository.resolve()
     protocol_path = repository / "configs/phase5/phase5-dual-stratum-formal-protocol-v2.json"
     schema_path = repository / "configs/phase5/schema/phase5-dual-stratum-formal-protocol-v2.schema.json"
-    validation = validate_dual_stratum_protocol(protocol_path, schema_path)
+    sap_path = repository / "docs/experiments/phase5-dual-stratum-sap-v1.md"
+    validation = validate_dual_stratum_protocol(
+        protocol_path, schema_path, sap_path=sap_path
+    )
 
     # Conservative planning envelope: every one of the 336 runs consumes the
     # existing 600-second run ceiling.  Empirical per-System/Stratum p95 values
@@ -49,6 +52,7 @@ def main() -> int:
         "status": "PASS_ENGINEERING_READY_FOR_M4_M6_JOINT_REVIEW",
         "protocol_sha256": validation["protocol_sha256"],
         "schema_sha256": validation["schema_sha256"],
+        "sap_sha256": validation["sap_sha256"],
         "planned_runs": 336,
         "calibration_runs": 144,
         "formal_runs": 192,

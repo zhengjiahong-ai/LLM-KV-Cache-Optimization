@@ -21,12 +21,14 @@ from kvopt.workload.phase5_dual_stratum_protocol import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "configs" / "phase5"
+SAP = ROOT / "docs" / "experiments" / "phase5-dual-stratum-sap-v1.md"
 
 
 def _validated():
     return validate_dual_stratum_protocol(
         CONFIG / "phase5-dual-stratum-formal-protocol-v2.json",
         CONFIG / "schema" / "phase5-dual-stratum-formal-protocol-v2.schema.json",
+        sap_path=SAP,
     )
 
 
@@ -103,13 +105,15 @@ def _formal_rows():
 def test_protocol_binds_exact_dual_strata_and_hypothesis_hierarchy() -> None:
     report = _validated()
     protocol = report["protocol"]
-    assert report["status"] == "PASS_ENGINEERING_PROTOCOL_GPU_NOT_AUTHORIZED"
+    assert report["status"] == "PASS_FINAL_SAP_BOUND_GPU_NOT_AUTHORIZED"
+    assert report["sap_sha256"] == hashlib.sha256(SAP.read_bytes()).hexdigest()
     assert protocol["execution_authorized"] is False
     assert protocol["campaign"]["planned_total_runs"] == 336
     bfcl = next(row for row in protocol["strata"] if row["id"] == STRATA[1])
     assert tuple(bfcl["calibration_group_ids"]) == BFCL_CALIBRATION_GROUPS
     assert tuple(bfcl["formal_group_ids"]) == BFCL_FORMAL_GROUPS
     assert protocol["hypotheses"]["primary"] == ["A3_vs_A0"]
+    assert protocol["statistical_binding"]["status"] == "FINAL_M4_BINDING"
 
 
 @pytest.mark.parametrize("phase,expected", [("CALIBRATION", 144), ("FORMAL", 192)])
@@ -130,33 +134,55 @@ def test_dual_campaign_materializes_exact_run_matrix_without_authority(
     assert plan["run_count"] == expected
     assert plan["execution_authorized"] is False
     assert {row["stratum"] for row in plan["runs"]} == set(STRATA)
+    assert all(row["sap_sha256"] == report["sap_sha256"] for row in plan["runs"])
+    assert all(row["analysis_role"] in {"CALIBRATION", "FORMAL", "EVALUATION"} for row in plan["runs"])
     assert len({row["run_id"] for row in plan["runs"]}) == expected
 
 
 def test_dual_calibration_keeps_stratum_variances_and_interaction_separate() -> None:
     report = estimate_dual_stratum_calibration(_calibration_rows())
-    assert report["status"] == "PASS_ENGINEERING_ESTIMATES_NOT_EXECUTION_AUTHORIZATION"
+    assert report["status"] == "PASS_FINAL_SAP_BOUND_NOT_EXECUTION_AUTHORIZATION"
     assert report["strata_pooled_as_iid"] is False
     primary = report["contrasts"]["A3_vs_A0"]
     assert set(primary["by_stratum"]) == set(STRATA)
-    assert primary["inferential_status"] == "PENDING_M4_FINAL_SAP_BINDING"
+    assert primary["inferential_status"] == "FINAL_SAP_BOUND"
     assert all(row["df_between"] == 3 for row in primary["by_stratum"].values())
+    assert all(len(row["contrast_covariance_8x8"]) == 8 for row in report["covariance_by_stratum"].values())
+    assert all(row["covariance_rank"] <= 3 for row in report["covariance_by_stratum"].values())
+    assert all("8" in row["power_by_n"] for row in primary["by_stratum"].values())
 
 
 def test_dual_formal_evaluator_reports_tiers_strata_and_interactions() -> None:
+    calibration = estimate_dual_stratum_calibration(_calibration_rows())
     report = analyze_dual_stratum_formal_groups(
-        _formal_rows(), bootstrap_resamples=50, bootstrap_seed=7
+        _formal_rows(), calibration_report=calibration, bootstrap_resamples=50, bootstrap_seed=7
     )
-    assert report["status"] == "PASS_STRATIFIED_OUTPUT_INFERENCE_PENDING_M4_SAP"
+    assert report["status"] == "PASS_FINAL_SAP_BOUND"
     assert report["strata_pooled_as_iid"] is False
-    assert report["confirmatory_decisions_emitted"] is False
+    assert report["confirmatory_decisions_emitted"] is True
     assert set(report["strata"]) == set(STRATA)
     assert report["hypothesis_tiers"]["PRIMARY"] == ["A3_vs_A0"]
-    assert "DVA_vs_A1" not in report["tier_by_contrast"]
-    assert set(report["stratum_interactions"]) == set(report["tier_by_contrast"])
+    assert "DVA_vs_A1" not in report["hypothesis_tiers"]["EXPLORATORY"]
+    assert set(report["stratum_interactions"]) == {
+        contrast for contrasts in report["hypothesis_tiers"].values() for contrast in contrasts
+    }
     assert all(
         row["complete_group_count"] == 8 for row in report["strata"].values()
     )
+    assert all(row["primary_df"] == 7 for row in report["strata"].values())
+    assert all(row["interaction_status"] == "DESCRIPTIVE" for row in report["strata"].values())
+    assert all(row["primary_supported"] is False for row in report["strata"].values())
+
+
+def test_formal_evaluator_fails_closed_on_calibration_sap_mismatch() -> None:
+    calibration = estimate_dual_stratum_calibration(_calibration_rows())
+    calibration["sap_sha256"] = "0" * 64
+    with pytest.raises(DualStratumProtocolError, match="SAP binding mismatch"):
+        analyze_dual_stratum_formal_groups(
+            _formal_rows(),
+            calibration_report=calibration,
+            bootstrap_resamples=10,
+        )
 
 
 def test_resource_budget_uses_all_336_runs_and_keeps_gpu_unauthorized() -> None:
@@ -181,7 +207,7 @@ def test_missing_stratum_or_pseudoreplicated_calibration_fails_closed() -> None:
     rows = _calibration_rows()
     with pytest.raises(DualStratumProtocolError, match="144 cells"):
         estimate_dual_stratum_calibration(rows[:-1])
-    with pytest.raises(DualStratumProtocolError, match="both strata"):
+    with pytest.raises(DualStratumProtocolError, match="eight Groups per stratum"):
         analyze_dual_stratum_formal_groups(
             [row for row in _formal_rows() if row["stratum"] == STRATA[0]],
             bootstrap_resamples=10,
@@ -224,3 +250,5 @@ def test_run_output_binds_nec_serving_resources_and_all_mechanism_levels() -> No
     assert output["mechanism_positive_gate"] is False
     assert output["right_censoring"]["right_censored_request_count"] == 1
     assert output["bfcl_interpretation"].startswith("CONTROLLED_TIMING_ONLY")
+    assert output["sap_sha256"] == hashlib.sha256(SAP.read_bytes()).hexdigest()
+    assert output["analysis_role"] == "FORMAL"

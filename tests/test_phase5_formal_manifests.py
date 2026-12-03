@@ -133,6 +133,60 @@ def test_run_input_binds_protocol_contract_workload_and_runtime() -> None:
     assert manifest["execution_authorized"] is True
 
 
+def test_dual_stratum_v2_manifest_binds_final_sap_and_analysis_identity() -> None:
+    manifest = build_run_input_manifest(
+        bundle=_ready_bundle(),
+        run_id="p5f-bfcl-g04-r1-a3",
+        group_id="BFCL_DERIVED_G04",
+        stratum="BFCL_DERIVED_CONTROLLED_TIMING",
+        repeat_index=1,
+        system_id="A3_SUFFIX",
+        system_revision="a3-revision",
+        workload_seal_sha256=_digest("workload"),
+        arrival_realization_sha256=_digest("arrival"),
+        expected_enqueue_sequence_sha256=_digest("enqueue"),
+        model_revision="model-revision",
+        tokenizer_revision="tokenizer-revision",
+        sampling_parameters_sha256=_digest("sampling"),
+        engine_configuration_sha256=_digest("engine"),
+        generation_config_sha256=_digest("generation"),
+        execution_order_index=0,
+        engine_instance_id="engine-a3-01",
+        isolation_preflight={
+            "new_process": True,
+            "new_engine": True,
+            "cross_run_apc_reuse": False,
+            "empty_cache_verified": True,
+        },
+        preheat_mode="NONE",
+        runner_version="runner-v2",
+        evaluator_version="evaluator-v2",
+        sap_sha256=_digest("final-sap"),
+        sap_version="phase5.dual-stratum-sap.v1",
+        analysis_role="EVALUATION",
+        right_censoring_status="CONTROLLED_SYNTHETIC_NOT_NATURAL_TERMINATION",
+    )
+    result = _result(manifest)
+    assert manifest["schema_version"] == "phase5.run_input_manifest.v2"
+    assert result["schema_version"] == "phase5.run_result_manifest.v2"
+    for field in (
+        "sap_sha256",
+        "sap_version",
+        "stratum",
+        "analysis_role",
+        "right_censoring_status",
+    ):
+        assert result[field] == manifest[field]
+    envelope = build_archive_envelope(
+        run_result_manifest=result,
+        archive_sha256=_digest("archive bytes"),
+        archive_format="tar.gz",
+        archive_member_manifest_sha256=_digest("member manifest"),
+    )
+    assert envelope["schema_version"] == "phase5.archive_envelope.v2"
+    assert envelope["sap_sha256"] == manifest["sap_sha256"]
+
+
 def test_bfcl_is_not_a_formal_run_stratum() -> None:
     bundle = _ready_bundle()
     manifest = _input(bundle)

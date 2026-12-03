@@ -96,6 +96,10 @@ def build_run_input_manifest(
     preheat_mode: str,
     runner_version: str,
     evaluator_version: str,
+    sap_sha256: str | None = None,
+    sap_version: str | None = None,
+    analysis_role: str | None = None,
+    right_censoring_status: str | None = None,
 ) -> dict[str, Any]:
     """Build a frozen run input only from an executable M1-frozen protocol."""
 
@@ -122,8 +126,17 @@ def build_run_input_manifest(
     for name, digest in contract_hashes.items():
         _require_sha256(digest, f"contract_sha256.{name}")
 
+    dual_bound = sap_sha256 is not None
+    if dual_bound:
+        if sap_version != "phase5.dual-stratum-sap.v1":
+            raise Phase5ManifestError("dual-stratum SAP version is invalid")
+        if analysis_role not in {"CALIBRATION", "FORMAL", "EVALUATION"}:
+            raise Phase5ManifestError("dual-stratum analysis_role is invalid")
+        _require_nonempty(right_censoring_status, "right_censoring_status")
+    elif any(value is not None for value in (sap_version, analysis_role, right_censoring_status)):
+        raise Phase5ManifestError("dual-stratum binding fields must be supplied together")
     manifest = {
-        "schema_version": "phase5.run_input_manifest.v1",
+        "schema_version": "phase5.run_input_manifest.v2" if dual_bound else "phase5.run_input_manifest.v1",
         "protocol_id": bundle.protocol["protocol_id"],
         "protocol_sha256": _require_sha256(protocol_sha, "protocol_sha256"),
         "contract_sha256": contract_hashes,
@@ -163,6 +176,15 @@ def build_run_input_manifest(
         "evaluator_version": _require_nonempty(evaluator_version, "evaluator_version"),
         "execution_authorized": True,
     }
+    if dual_bound:
+        manifest.update(
+            {
+                "sap_sha256": _require_sha256(sap_sha256, "sap_sha256"),
+                "sap_version": sap_version,
+                "analysis_role": analysis_role,
+                "right_censoring_status": right_censoring_status,
+            }
+        )
     validate_run_input_manifest(manifest, bundle=bundle)
     return manifest
 
@@ -198,10 +220,25 @@ def validate_run_input_manifest(
         "evaluator_version",
         "execution_authorized",
     }
+    schema_version = manifest.get("schema_version")
+    if schema_version == "phase5.run_input_manifest.v2":
+        required |= {
+            "sap_sha256",
+            "sap_version",
+            "analysis_role",
+            "right_censoring_status",
+        }
     if set(manifest) != required:
         raise Phase5ManifestError("run input manifest fields are not exact")
-    if manifest["schema_version"] != "phase5.run_input_manifest.v1":
+    if schema_version not in {"phase5.run_input_manifest.v1", "phase5.run_input_manifest.v2"}:
         raise Phase5ManifestError("unsupported run input manifest schema")
+    if schema_version == "phase5.run_input_manifest.v2":
+        _require_sha256(manifest["sap_sha256"], "sap_sha256")
+        if manifest["sap_version"] != "phase5.dual-stratum-sap.v1":
+            raise Phase5ManifestError("run input SAP version mismatch")
+        if manifest["analysis_role"] not in {"CALIBRATION", "FORMAL", "EVALUATION"}:
+            raise Phase5ManifestError("run input analysis role is invalid")
+        _require_nonempty(manifest["right_censoring_status"], "right_censoring_status")
     if manifest["execution_authorized"] is not True:
         raise Phase5ManifestError("run input manifest is not execution-authorized")
     if manifest["protocol_id"] != bundle.protocol["protocol_id"]:
@@ -270,7 +307,11 @@ def build_run_result_manifest(
         _require_sha256(digest, f"evidence_sha256.{name}")
 
     result = {
-        "schema_version": "phase5.run_result_manifest.v1",
+        "schema_version": (
+            "phase5.run_result_manifest.v2"
+            if run_input_manifest.get("schema_version") == "phase5.run_input_manifest.v2"
+            else "phase5.run_result_manifest.v1"
+        ),
         "run_id": run_input_manifest.get("run_id"),
         "run_input_manifest_sha256": manifest_sha256(run_input_manifest),
         "status": status,
@@ -291,6 +332,16 @@ def build_run_result_manifest(
         "ended_at": _require_nonempty(ended_at, "ended_at"),
         "failure_reason": failure_reason,
     }
+    if result["schema_version"] == "phase5.run_result_manifest.v2":
+        result.update(
+            {
+                "sap_sha256": run_input_manifest.get("sap_sha256"),
+                "sap_version": run_input_manifest.get("sap_version"),
+                "stratum": run_input_manifest.get("stratum"),
+                "analysis_role": run_input_manifest.get("analysis_role"),
+                "right_censoring_status": run_input_manifest.get("right_censoring_status"),
+            }
+        )
     validate_run_result_manifest(result, run_input_manifest=run_input_manifest)
     return result
 
@@ -310,12 +361,31 @@ def validate_run_result_manifest(
         "ended_at",
         "failure_reason",
     }
+    schema_version = result.get("schema_version")
+    if schema_version == "phase5.run_result_manifest.v2":
+        required |= {
+            "sap_sha256",
+            "sap_version",
+            "stratum",
+            "analysis_role",
+            "right_censoring_status",
+        }
     if set(result) != required:
         raise Phase5ManifestError(
             "run result fields are not exact; archive hash belongs in the external envelope"
         )
-    if result["schema_version"] != "phase5.run_result_manifest.v1":
+    if schema_version not in {"phase5.run_result_manifest.v1", "phase5.run_result_manifest.v2"}:
         raise Phase5ManifestError("unsupported run result manifest schema")
+    if schema_version == "phase5.run_result_manifest.v2":
+        for field in (
+            "sap_sha256",
+            "sap_version",
+            "stratum",
+            "analysis_role",
+            "right_censoring_status",
+        ):
+            if result[field] != run_input_manifest.get(field):
+                raise Phase5ManifestError(f"run result {field} mismatch")
     if result["run_id"] != run_input_manifest.get("run_id"):
         raise Phase5ManifestError("run result run_id mismatch")
     if result["run_input_manifest_sha256"] != manifest_sha256(run_input_manifest):
@@ -338,7 +408,11 @@ def build_archive_envelope(
     """Create the external, non-archived binding for a completed archive."""
 
     envelope = {
-        "schema_version": "phase5.archive_envelope.v1",
+        "schema_version": (
+            "phase5.archive_envelope.v2"
+            if run_result_manifest.get("schema_version") == "phase5.run_result_manifest.v2"
+            else "phase5.archive_envelope.v1"
+        ),
         "run_id": run_result_manifest.get("run_id"),
         "run_result_manifest_sha256": manifest_sha256(run_result_manifest),
         "archive_sha256": _require_sha256(archive_sha256, "archive_sha256"),
@@ -348,6 +422,18 @@ def build_archive_envelope(
         ),
         "envelope_is_external_to_archive": True,
     }
+    if envelope["schema_version"] == "phase5.archive_envelope.v2":
+        envelope.update(
+            {
+                "sap_sha256": run_result_manifest.get("sap_sha256"),
+                "sap_version": run_result_manifest.get("sap_version"),
+                "stratum": run_result_manifest.get("stratum"),
+                "analysis_role": run_result_manifest.get("analysis_role"),
+                "right_censoring_status": run_result_manifest.get(
+                    "right_censoring_status"
+                ),
+            }
+        )
     validate_archive_envelope(envelope, run_result_manifest=run_result_manifest)
     return envelope
 
@@ -364,10 +450,29 @@ def validate_archive_envelope(
         "archive_member_manifest_sha256",
         "envelope_is_external_to_archive",
     }
+    schema_version = envelope.get("schema_version")
+    if schema_version == "phase5.archive_envelope.v2":
+        required |= {
+            "sap_sha256",
+            "sap_version",
+            "stratum",
+            "analysis_role",
+            "right_censoring_status",
+        }
     if set(envelope) != required:
         raise Phase5ManifestError("archive envelope fields are not exact")
-    if envelope["schema_version"] != "phase5.archive_envelope.v1":
+    if schema_version not in {"phase5.archive_envelope.v1", "phase5.archive_envelope.v2"}:
         raise Phase5ManifestError("unsupported archive envelope schema")
+    if schema_version == "phase5.archive_envelope.v2":
+        for field in (
+            "sap_sha256",
+            "sap_version",
+            "stratum",
+            "analysis_role",
+            "right_censoring_status",
+        ):
+            if envelope[field] != run_result_manifest.get(field):
+                raise Phase5ManifestError(f"archive envelope {field} mismatch")
     if envelope["envelope_is_external_to_archive"] is not True:
         raise Phase5ManifestError("archive envelope must remain external to the archive")
     if envelope["run_id"] != run_result_manifest.get("run_id"):

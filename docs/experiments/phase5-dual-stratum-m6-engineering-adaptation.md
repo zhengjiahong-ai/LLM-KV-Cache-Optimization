@@ -1,14 +1,16 @@
 # Phase 5 Dual-Stratum M6 Engineering Adaptation
 
-**Status:** engineering candidate complete; awaiting M4 Statistical Analysis Plan binding and joint M4/M6 review
+**Status:** final M4 SAP bound; M6 engineering integration under joint review
 **GPU execution:** not authorized
 **Formal execution:** not authorized
 
 ## Scope
 
-This change implements only the M6-owned engineering adaptation requested by
-M1. It does not change frozen SWE or BFCL members, infer statistical methods on
-M4's behalf, or start a GPU campaign.
+This change implements the M6-owned engineering adaptation requested by M1 and
+binds the byte-exact M4 SAP at
+`docs/experiments/phase5-dual-stratum-sap-v1.md` (SHA-256
+`74bb4eded77686866a56e3afb0d28bb98d19b142f319efbef1ef30ef20d4fb89`).
+It does not change frozen SWE or BFCL members or start a GPU campaign.
 
 The execution design now contains two distinct strata:
 
@@ -35,9 +37,9 @@ boundaries and existing BFCL partition file hashes. It remains
 
 `estimate_dual_stratum_calibration()` validates the complete 144-cell matrix
 and emits per-stratum between-Group and repeat variance components with
-`df_between=3` and `df_within=8` in each stratum. It emits the stratum
-interaction estimate but no confirmatory p-value or power claim until M4's
-final SAP is hash-bound.
+`df_between=3` and `df_within=8` in each stratum. It also emits the 8x8
+contrast covariance, rank/PSD status, MDE, noncentral-t power curve and
+required Group count under the final SAP.
 
 ### Formal Runner and Campaign Plan
 
@@ -57,9 +59,10 @@ existing cross-system identity and isolation checks remain binding.
 ### Evaluator and output contract
 
 `analyze_dual_stratum_formal_groups()` emits separate SWE and BFCL estimates,
-the M1 hypothesis tier for each registered contrast, and descriptive
-BFCL-minus-SWE interactions. It does not pool the strata or emit confirmatory
-decisions before the SAP binding exists.
+paired t and exact sign-flip results, bootstrap intervals, Holm/BH-adjusted
+families, hierarchical claim status, and descriptive Welch BFCL-minus-SWE
+interactions. It never pools the two strata and never grants a confirmatory
+claim when the Calibration power condition is not met.
 
 `build_dual_stratum_run_output()` binds:
 
@@ -76,10 +79,10 @@ positive-result execution gate.
 ### Manifest and Archive
 
 The existing two-layer Input/Result Manifest and external Archive Envelope are
-reused. BFCL is added as a legal Stratum; evidence names and content hashes are
-unchanged. Whole-campaign archive validation accepts the new 144-run
-Calibration package and 192-run Formal package while retaining historical
-single-stratum compatibility.
+reused through versioned compatibility. Dual-stratum v2 manifests bind the SAP
+hash/version, Stratum, analysis role and right-censoring status. Whole-campaign
+archive validation requires exactly 144 Calibration or 192 Formal runs for a
+dual-stratum package while retaining the historical single-stratum path.
 
 ## Resource budget
 
@@ -104,17 +107,8 @@ per-Stratum budget inputs. No extra dataset construction is required.
 
 ## Remaining joint-review inputs
 
-M6 engineering is fail-closed on the following M4-owned binding:
-
-- final SAP SHA-256;
-- Primary A3-vs-A0 test and estimand;
-- Secondary multiplicity rule;
-- stratum effect and interaction method;
-- low-df/small-sample method;
-- right-censoring sensitivity rule;
-- exact confirmatory versus descriptive hypothesis set.
-
-These are not additional engineering phases. Once supplied, they are inserted
-as byte-exact protocol bindings, the targeted CPU/Mock suite is rerun, and the
-joint M4/M6 package can be submitted to M1. GPU execution remains prohibited
-until that unified acceptance and a new execution authorization.
+The final M4 SAP is now byte-exactly bound. The remaining work is limited to
+M4 review of the implemented field mapping, complete CPU/Mock regression,
+resource-budget finalization from accepted runtime evidence, and the joint
+M4/M6 acceptance report. GPU execution remains prohibited until M1 accepts the
+unified package and issues a new execution authorization.

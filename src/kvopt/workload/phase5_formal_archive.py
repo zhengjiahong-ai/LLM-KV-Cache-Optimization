@@ -60,12 +60,26 @@ def create_formal_campaign_archive(
     plan = _read_json(root / "campaign-plan.json")
     validate_campaign_plan_identity(plan)
     phase = plan.get("phase")
+    dual_stratum = plan.get("schema_version") == "phase5.dual_stratum_campaign_plan.v2"
     expected_run_counts = {
         "CALIBRATION": {72, 144},
         "FORMAL": set(range(96, 193, 12)) | {192},
     }
     if phase not in expected_run_counts or plan.get("run_count") not in expected_run_counts[phase]:
         raise FormalArchiveError("campaign run count is outside the frozen design")
+    if dual_stratum:
+        expected = 144 if phase == "CALIBRATION" else 192
+        if plan.get("run_count") != expected:
+            raise FormalArchiveError("dual-stratum archive requires the complete 144/192 design")
+        if plan.get("sap_version") != "phase5.dual-stratum-sap.v1":
+            raise FormalArchiveError("dual-stratum archive SAP version mismatch")
+        sap_sha256 = plan.get("sap_sha256")
+        if (
+            not isinstance(sap_sha256, str)
+            or len(sap_sha256) != 64
+            or any(character not in "0123456789abcdef" for character in sap_sha256)
+        ):
+            raise FormalArchiveError("dual-stratum archive SAP SHA-256 is invalid")
     plan_rows = plan.get("runs")
     assert isinstance(plan_rows, list)
     expected_run_ids = {
@@ -150,6 +164,9 @@ def create_formal_campaign_archive(
         "schema_version": "phase5.formal_campaign_archive_envelope.v1",
         "status": "PASS",
         "phase": phase,
+        "sap_version": plan.get("sap_version") if dual_stratum else None,
+        "sap_sha256": plan.get("sap_sha256") if dual_stratum else None,
+        "dual_stratum": dual_stratum,
         "plan_sha256": plan["plan_sha256"],
         "run_index_sha256": manifest_sha256(run_index),
         "run_count": len(index_rows),
