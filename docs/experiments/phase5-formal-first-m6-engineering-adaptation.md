@@ -1,6 +1,6 @@
 # Phase 5 Formal-First M6 Engineering Adaptation
 
-**Status:** M4/M6 jointly reviewed; ready for M1 read-only Freeze review
+**Status:** M1 frozen; unified non-executable Freeze Package required
 
 **GPU execution:** not authorized
 

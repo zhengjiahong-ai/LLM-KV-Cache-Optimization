@@ -31,8 +31,8 @@ def _digest(value: str) -> str:
 def test_candidate_retains_history_and_schedules_only_192_formal_runs() -> None:
     report = validate_formal_first_protocol(PROTOCOL, SCHEMA, sap_path=SAP)
     protocol = report["protocol"]
-    assert report["status"] == "PASS_M4_M6_REVIEWED_READY_FOR_M1_FREEZE_GPU_NOT_AUTHORIZED"
-    assert protocol["status"] == "M4_M6_REVIEWED"
+    assert report["status"] == "PASS_M1_FROZEN_EXECUTION_NOT_AUTHORIZED"
+    assert protocol["status"] == "M1_FROZEN"
     assert report["sap_sha256"] == FORMAL_FIRST_SAP_SHA256
     assert protocol["campaign"]["planned_gpu_runs"] == 192
     assert protocol["campaign"]["calibration"]["new_gpu_runs"] == 0

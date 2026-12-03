@@ -124,7 +124,9 @@ def validate_formal_first_protocol(
             raise FormalFirstProtocolError("SAP v1.1 byte identity mismatch")
         protocol_status = protocol["status"]
         validation_status = (
-            "PASS_M4_M6_REVIEWED_READY_FOR_M1_FREEZE_GPU_NOT_AUTHORIZED"
+            "PASS_M1_FROZEN_EXECUTION_NOT_AUTHORIZED"
+            if protocol_status == "M1_FROZEN"
+            else "PASS_M4_M6_REVIEWED_READY_FOR_M1_FREEZE_GPU_NOT_AUTHORIZED"
             if protocol_status == "M4_M6_REVIEWED"
             else "PASS_FINAL_M4_BINDING_M4_M6_REVIEW_PENDING_GPU_NOT_AUTHORIZED"
         )
