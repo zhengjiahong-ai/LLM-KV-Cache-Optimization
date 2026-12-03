@@ -1,0 +1,71 @@
+{
+  "schema_version": "phase5.dual_stratum_formal_first_protocol.v3",
+  "protocol_id": "phase5-dual-stratum-formal-first-v3",
+  "status": "ENGINEERING_CANDIDATE_AWAITING_M4_SAP_V1_1",
+  "execution_authorized": false,
+  "systems": ["NATIVE", "CONTINUUM_OFFICIAL", "CONTINUUM_ADAPTED", "A1_ORIGINAL", "A3_SUFFIX", "DVA_ER_V1"],
+  "strata": [
+    {
+      "id": "SWE_BENCH",
+      "interpretation": "SWE-bench Verified multi-turn software-engineering replay",
+      "formal_group_ids": ["SWE_G05", "SWE_G06", "SWE_G07", "SWE_G08", "SWE_G09", "SWE_G10", "SWE_G11", "SWE_G12"],
+      "programs_per_group": 4,
+      "timing_semantics": "FROZEN_SWE_REPLAY_ARRIVAL_AND_OBSERVED_TOOL_GAPS"
+    },
+    {
+      "id": "BFCL_DERIVED_CONTROLLED_TIMING",
+      "interpretation": "BFCL Derived controlled-timing replay; no natural-delay or natural-termination generalization",
+      "formal_group_ids": ["BFCL_DERIVED_G04", "BFCL_DERIVED_G05", "BFCL_DERIVED_G12", "BFCL_DERIVED_G13", "BFCL_DERIVED_G16", "BFCL_DERIVED_G17", "BFCL_DERIVED_G21", "BFCL_DERIVED_G22"],
+      "programs_per_group": 4,
+      "timing_semantics": "DETERMINISTIC_CONSTANT_1S_V1_CONTROLLED_TIMING"
+    }
+  ],
+  "campaign": {
+    "calibration": {
+      "swe_historical_runs": 72,
+      "swe_status": "RETAINED_IMMUTABLE_HISTORICAL_SOURCE",
+      "bfcl_status": "CANCELLED_NOT_EXECUTED",
+      "new_gpu_runs": 0
+    },
+    "formal": {"groups_total": 16, "groups_per_stratum": 8, "systems": 6, "repeats": 2, "runs": 192},
+    "planned_gpu_runs": 192,
+    "new_engine_per_run": true,
+    "new_process_per_run": true,
+    "cross_run_cache_reuse": false,
+    "balanced_execution_order": true
+  },
+  "historical_calibration_provenance": {
+    "swe_source_identity": "EXISTING_SWE_72_RUN_CALIBRATION_ARCHIVES_AND_MANIFESTS",
+    "source_protocol_identity_preserved": true,
+    "retroactively_relabelled_as_sap_v1_1": false,
+    "formal_execution_gate": false,
+    "swe_variance_substitutes_for_bfcl": false
+  },
+  "statistical_binding": {
+    "owner": "M4",
+    "status": "AWAITING_M4_SAP_V1_1",
+    "sap_version": "phase5.dual-stratum-sap.v1.1",
+    "sap_sha256": null,
+    "primary": "A3_vs_A0",
+    "strata_pooled_as_iid": false,
+    "formal_n_per_stratum": 8,
+    "calibration_power_gate_for_data_collection": false,
+    "bfcl_prior_power_guarantee": false,
+    "post_hoc_power_claim_allowed": false
+  },
+  "claim_boundaries": {
+    "swe_and_bfcl_are_distinct_strata": true,
+    "bfcl_natural_timing_claim": false,
+    "bfcl_natural_termination_claim": false,
+    "bfcl_prior_80_percent_power_claim": false,
+    "power_limitation_stops_formal_collection": false
+  },
+  "authorization": {
+    "engineering_adaptation": true,
+    "targeted_cpu_contract_tests": true,
+    "gpu_campaign": false,
+    "formal_execution": false,
+    "requires_m4_m6_binding_review": true,
+    "requires_m1_freeze_and_manifest_authorization": true
+  }
+}

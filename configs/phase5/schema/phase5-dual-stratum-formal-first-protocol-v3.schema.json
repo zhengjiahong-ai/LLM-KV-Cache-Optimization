@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "phase5.dual_stratum_formal_first_protocol.v3.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "protocol_id", "status", "execution_authorized", "systems", "strata", "campaign", "historical_calibration_provenance", "statistical_binding", "claim_boundaries", "authorization"],
+  "properties": {
+    "schema_version": {"const": "phase5.dual_stratum_formal_first_protocol.v3"},
+    "protocol_id": {"const": "phase5-dual-stratum-formal-first-v3"},
+    "status": {"enum": ["ENGINEERING_CANDIDATE_AWAITING_M4_SAP_V1_1", "M4_M6_REVIEWED", "M1_FROZEN"]},
+    "execution_authorized": {"const": false},
+    "systems": {"type": "array", "minItems": 6, "maxItems": 6, "uniqueItems": true, "items": {"type": "string"}},
+    "strata": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "interpretation", "formal_group_ids", "programs_per_group", "timing_semantics"],
+        "properties": {
+          "id": {"enum": ["SWE_BENCH", "BFCL_DERIVED_CONTROLLED_TIMING"]},
+          "interpretation": {"type": "string", "minLength": 1},
+          "formal_group_ids": {"type": "array", "minItems": 8, "maxItems": 8, "uniqueItems": true, "items": {"type": "string"}},
+          "programs_per_group": {"const": 4},
+          "timing_semantics": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "campaign": {"type": "object"},
+    "historical_calibration_provenance": {"type": "object"},
+    "statistical_binding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["owner", "status", "sap_version", "sap_sha256", "primary", "strata_pooled_as_iid", "formal_n_per_stratum", "calibration_power_gate_for_data_collection", "bfcl_prior_power_guarantee", "post_hoc_power_claim_allowed"],
+      "properties": {
+        "owner": {"const": "M4"},
+        "status": {"enum": ["AWAITING_M4_SAP_V1_1", "FINAL_M4_BINDING"]},
+        "sap_version": {"const": "phase5.dual-stratum-sap.v1.1"},
+        "sap_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "primary": {"const": "A3_vs_A0"},
+        "strata_pooled_as_iid": {"const": false},
+        "formal_n_per_stratum": {"const": 8},
+        "calibration_power_gate_for_data_collection": {"const": false},
+        "bfcl_prior_power_guarantee": {"const": false},
+        "post_hoc_power_claim_allowed": {"const": false}
+      }
+    },
+    "claim_boundaries": {"type": "object"},
+    "authorization": {"type": "object"}
+  }
+}
