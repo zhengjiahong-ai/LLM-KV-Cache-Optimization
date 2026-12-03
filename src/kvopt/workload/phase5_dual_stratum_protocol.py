@@ -315,6 +315,57 @@ def _covariance_matrix(vectors: Sequence[Sequence[float]]) -> list[list[float]]:
     ]
 
 
+def _symmetric_eigenvalues(
+    matrix: Sequence[Sequence[float]], *, tolerance: float = 1.0e-12
+) -> list[float]:
+    """Return Jacobi eigenvalues for the small symmetric covariance matrix."""
+
+    values = [list(map(float, row)) for row in matrix]
+    size = len(values)
+    if any(len(row) != size for row in values):
+        raise DualStratumProtocolError("covariance matrix must be square")
+    for _ in range(100 * max(1, size * size)):
+        left, right = max(
+            ((i, j) for i in range(size) for j in range(i + 1, size)),
+            key=lambda pair: abs(values[pair[0]][pair[1]]),
+            default=(0, 0),
+        )
+        if left == right or abs(values[left][right]) <= tolerance:
+            break
+        angle = 0.5 * math.atan2(
+            2.0 * values[left][right],
+            values[right][right] - values[left][left],
+        )
+        cosine = math.cos(angle)
+        sine = math.sin(angle)
+        for index in range(size):
+            if index in {left, right}:
+                continue
+            old_left = values[index][left]
+            old_right = values[index][right]
+            values[index][left] = values[left][index] = (
+                cosine * old_left - sine * old_right
+            )
+            values[index][right] = values[right][index] = (
+                sine * old_left + cosine * old_right
+            )
+        old_ll = values[left][left]
+        old_rr = values[right][right]
+        old_lr = values[left][right]
+        values[left][left] = (
+            cosine * cosine * old_ll
+            - 2.0 * sine * cosine * old_lr
+            + sine * sine * old_rr
+        )
+        values[right][right] = (
+            sine * sine * old_ll
+            + 2.0 * sine * cosine * old_lr
+            + cosine * cosine * old_rr
+        )
+        values[left][right] = values[right][left] = 0.0
+    return sorted(values[index][index] for index in range(size))
+
+
 def _power_curve(*, variance: float, mde: float, alpha: float) -> tuple[dict[str, float], int | None]:
     powers: dict[str, float] = {}
     required = None
@@ -388,11 +439,20 @@ def estimate_dual_stratum_calibration(
             vectors.append(vector)
         covariance = _covariance_matrix(vectors)
         rank = _matrix_rank(covariance)
+        eigenvalues = _symmetric_eigenvalues(covariance)
+        spectral_scale = max(1.0, max(abs(value) for value in eigenvalues))
+        psd_tolerance = max(1.0e-12, 8.0 * math.ulp(1.0) * spectral_scale)
+        psd = min(eigenvalues) >= -psd_tolerance
+        if not psd:
+            raise DualStratumProtocolError("contrast covariance is not PSD")
         covariance_by_stratum[stratum] = {
             "contrast_order": list(COVARIANCE_CONTRASTS),
             "contrast_covariance_8x8": covariance,
             "covariance_rank": rank,
-            "covariance_psd_status": "PASS_GRAM_COVARIANCE_PSD",
+            "covariance_psd_status": "PASS_EIGENVALUE_CHECK",
+            "covariance_eigenvalues": eigenvalues,
+            "covariance_min_eigenvalue": min(eigenvalues),
+            "covariance_psd_tolerance": psd_tolerance,
             "direct_inverse_permitted": False,
             "rank_limit": 3,
         }
@@ -573,7 +633,14 @@ def analyze_dual_stratum_formal_groups(
 
     differences, exclusions = _formal_group_differences(rows)
     outputs: dict[str, object] = {}
-    raw_pvalues: dict[str, dict[str, float]] = {tier: {} for tier in HYPOTHESIS_TIERS}
+    raw_pvalues: dict[str, dict[str, float]] = {
+        tier: {
+            f"{stratum}:{contrast}": 1.0
+            for stratum in STRATA
+            for contrast in contrasts
+        }
+        for tier, contrasts in HYPOTHESIS_TIERS.items()
+    }
     for stratum_index, stratum in enumerate(STRATA):
         contrasts: dict[str, object] = {}
         for contrast_index, contrast_id in enumerate(REGISTERED_CONTRASTS):
@@ -630,6 +697,9 @@ def analyze_dual_stratum_formal_groups(
                 "BH_FDR_0_05" if tier == "EXPLORATORY" else "HOLM_0_05"
             )
 
+    primary_family_complete = all(
+        len(differences[stratum]["A3_vs_A0"]) == 8 for stratum in STRATA
+    )
     power_by_stratum: dict[str, bool] = {}
     if calibration_report is not None:
         if calibration_report.get("sap_sha256") != SAP_SHA256:
@@ -645,6 +715,7 @@ def analyze_dual_stratum_formal_groups(
         powered = power_by_stratum.get(stratum, False)
         supported = bool(
             complete
+            and primary_family_complete
             and powered
             and primary.get("status") == "PASS"
             and primary["mean_difference"] < 0.0
@@ -754,7 +825,10 @@ def analyze_dual_stratum_formal_groups(
         "independent_unit": "WORKLOAD_GROUP",
         "strata_pooled_as_iid": False,
         "hypothesis_tiers": {tier: list(values) for tier, values in HYPOTHESIS_TIERS.items()},
-        "confirmatory_decisions_emitted": calibration_report is not None,
+        "primary_family_complete": primary_family_complete,
+        "confirmatory_decisions_emitted": (
+            calibration_report is not None and primary_family_complete
+        ),
         "strata": outputs,
         "stratum_interactions": interactions,
         "incomplete_groups": exclusions,

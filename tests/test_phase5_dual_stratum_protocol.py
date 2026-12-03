@@ -185,6 +185,40 @@ def test_formal_evaluator_fails_closed_on_calibration_sap_mismatch() -> None:
         )
 
 
+def test_incomplete_stratum_keeps_frozen_primary_family_and_blocks_both_claims() -> None:
+    rows = _formal_rows()
+    target = next(
+        row
+        for row in rows
+        if row["stratum"] == "BFCL_DERIVED_CONTROLLED_TIMING"
+        and row["group_id"].endswith(":g1")
+        and row["system_id"] == "DVA_ER_V1"
+        and row["repeat_index"] == 1
+    )
+    target["status"] = "FAIL_CLOSED"
+    calibration = estimate_dual_stratum_calibration(
+        _calibration_rows(), bootstrap_resamples=50
+    )
+    report = analyze_dual_stratum_formal_groups(
+        rows,
+        calibration_report=calibration,
+        bootstrap_resamples=50,
+        bootstrap_seed=7,
+    )
+    assert report["primary_family_complete"] is False
+    assert report["confirmatory_decisions_emitted"] is False
+    assert all(
+        result["primary_supported"] is False
+        for result in report["strata"].values()
+    )
+    assert report["strata"]["SWE_BENCH"]["primary_p_holm"] >= report["strata"][
+        "SWE_BENCH"
+    ]["primary_p_two_sided"]
+    assert report["strata"]["BFCL_DERIVED_CONTROLLED_TIMING"][
+        "primary_p_holm"
+    ] == 1.0
+
+
 def test_resource_budget_uses_all_336_runs_and_keeps_gpu_unauthorized() -> None:
     fields = {
         "calibration": 10.0,

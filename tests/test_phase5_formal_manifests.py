@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from kvopt.workload.phase5_dual_stratum_protocol import SAP_SHA256, SAP_VERSION
 from kvopt.workload.phase5_formal_manifests import (
     Phase5ManifestError,
     build_archive_envelope,
@@ -161,8 +162,8 @@ def test_dual_stratum_v2_manifest_binds_final_sap_and_analysis_identity() -> Non
         preheat_mode="NONE",
         runner_version="runner-v2",
         evaluator_version="evaluator-v2",
-        sap_sha256=_digest("final-sap"),
-        sap_version="phase5.dual-stratum-sap.v1",
+        sap_sha256=SAP_SHA256,
+        sap_version=SAP_VERSION,
         analysis_role="EVALUATION",
         right_censoring_status="CONTROLLED_SYNTHETIC_NOT_NATURAL_TERMINATION",
     )
@@ -185,6 +186,42 @@ def test_dual_stratum_v2_manifest_binds_final_sap_and_analysis_identity() -> Non
     )
     assert envelope["schema_version"] == "phase5.archive_envelope.v2"
     assert envelope["sap_sha256"] == manifest["sap_sha256"]
+
+
+def test_dual_stratum_manifest_rejects_well_formed_but_wrong_sap_hash() -> None:
+    with pytest.raises(Phase5ManifestError, match="SAP SHA-256 mismatch"):
+        build_run_input_manifest(
+            bundle=_ready_bundle(),
+            run_id="p5f-bfcl-g04-r1-a3",
+            group_id="BFCL_DERIVED_G04",
+            stratum="BFCL_DERIVED_CONTROLLED_TIMING",
+            repeat_index=1,
+            system_id="A3_SUFFIX",
+            system_revision="a3-revision",
+            workload_seal_sha256=_digest("workload"),
+            arrival_realization_sha256=_digest("arrival"),
+            expected_enqueue_sequence_sha256=_digest("enqueue"),
+            model_revision="model-revision",
+            tokenizer_revision="tokenizer-revision",
+            sampling_parameters_sha256=_digest("sampling"),
+            engine_configuration_sha256=_digest("engine"),
+            generation_config_sha256=_digest("generation"),
+            execution_order_index=0,
+            engine_instance_id="engine-a3-01",
+            isolation_preflight={
+                "new_process": True,
+                "new_engine": True,
+                "cross_run_apc_reuse": False,
+                "empty_cache_verified": True,
+            },
+            preheat_mode="NONE",
+            runner_version="runner-v2",
+            evaluator_version="evaluator-v2",
+            sap_sha256="0" * 64,
+            sap_version=SAP_VERSION,
+            analysis_role="EVALUATION",
+            right_censoring_status="CONTROLLED_SYNTHETIC_NOT_NATURAL_TERMINATION",
+        )
 
 
 def test_bfcl_is_not_a_formal_run_stratum() -> None:

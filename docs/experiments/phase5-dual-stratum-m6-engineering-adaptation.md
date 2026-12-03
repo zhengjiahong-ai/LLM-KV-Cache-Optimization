@@ -112,3 +112,20 @@ M4 review of the implemented field mapping, complete CPU/Mock regression,
 resource-budget finalization from accepted runtime evidence, and the joint
 M4/M6 acceptance report. GPU execution remains prohibited until M1 accepts the
 unified package and issues a new execution authorization.
+
+## M4 conditional-review closure
+
+The two blockers from the M4 limited review are closed in the engineering
+candidate:
+
+- multiplicity families retain their frozen members by assigning `p=1.0` to
+  unavailable tests, and an incomplete Primary Stratum disables confirmatory
+  decisions in both strata;
+- v2 Run Input, Run Result, Archive Envelope and whole-campaign Archive
+  validation require equality with the byte-exact `SAP_SHA256`, not merely a
+  syntactically valid digest.
+
+The covariance PSD report now includes Jacobi eigenvalues, the minimum
+eigenvalue and its scale-aware tolerance rather than relying on a constant PSD
+label. Dedicated negative tests cover the incomplete-stratum family and wrong
+but well-formed SAP digest cases.

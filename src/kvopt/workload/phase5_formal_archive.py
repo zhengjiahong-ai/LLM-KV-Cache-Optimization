@@ -11,6 +11,7 @@ from .phase5_archive import (
     create_phase5_evidence_archive,
     validate_phase5_evidence_archive,
 )
+from .phase5_dual_stratum_protocol import SAP_SHA256, SAP_VERSION
 from .phase5_formal_manifests import (
     FORMAL_EVIDENCE_NAMES,
     manifest_sha256,
@@ -71,15 +72,11 @@ def create_formal_campaign_archive(
         expected = 144 if phase == "CALIBRATION" else 192
         if plan.get("run_count") != expected:
             raise FormalArchiveError("dual-stratum archive requires the complete 144/192 design")
-        if plan.get("sap_version") != "phase5.dual-stratum-sap.v1":
+        if plan.get("sap_version") != SAP_VERSION:
             raise FormalArchiveError("dual-stratum archive SAP version mismatch")
         sap_sha256 = plan.get("sap_sha256")
-        if (
-            not isinstance(sap_sha256, str)
-            or len(sap_sha256) != 64
-            or any(character not in "0123456789abcdef" for character in sap_sha256)
-        ):
-            raise FormalArchiveError("dual-stratum archive SAP SHA-256 is invalid")
+        if sap_sha256 != SAP_SHA256:
+            raise FormalArchiveError("dual-stratum archive SAP SHA-256 mismatch")
     plan_rows = plan.get("runs")
     assert isinstance(plan_rows, list)
     expected_run_ids = {

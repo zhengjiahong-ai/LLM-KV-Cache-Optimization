@@ -11,11 +11,17 @@ from kvopt.workload.phase5_campaign_plan import (
     balanced_latin_square,
     materialize_campaign_plan,
 )
+from kvopt.workload.phase5_dual_stratum_protocol import (
+    BFCL_CALIBRATION_GROUPS,
+    SAP_SHA256,
+    materialize_dual_stratum_campaign_plan,
+)
 from kvopt.workload.phase5_formal_archive import (
     FormalArchiveError,
     create_formal_campaign_archive,
 )
 from kvopt.workload.phase5_formal_manifests import build_run_result_manifest
+from kvopt.workload.phase5_replay import canonical_sha256
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -162,3 +168,38 @@ def test_failed_run_is_archived_without_fabricated_metrics(tmp_path: Path) -> No
         source_root=root, archive_path=tmp_path / "failed.tar.gz"
     )
     assert report["run_status_counts"] == {"FAIL_CLOSED": 1, "PASS": 71}
+
+
+def test_dual_stratum_archive_rejects_well_formed_but_wrong_sap_hash(
+    tmp_path: Path,
+) -> None:
+    swe_groups = [f"SWE_G0{index}" for index in range(1, 5)]
+    protocol = {
+        "strata": [
+            {"id": "SWE_BENCH", "calibration_group_ids": swe_groups},
+            {
+                "id": "BFCL_DERIVED_CONTROLLED_TIMING",
+                "calibration_group_ids": list(BFCL_CALIBRATION_GROUPS),
+            },
+        ]
+    }
+    groups = [*swe_groups, *BFCL_CALIBRATION_GROUPS]
+    plan = materialize_dual_stratum_campaign_plan(
+        protocol=protocol,
+        phase="CALIBRATION",
+        workload_seal_sha256_by_group={group: "a" * 64 for group in groups},
+        arrival_sha256_by_group={group: "b" * 64 for group in groups},
+        protocol_sha256="c" * 64,
+    )
+    assert plan["sap_sha256"] == SAP_SHA256
+    plan["sap_sha256"] = "0" * 64
+    payload = dict(plan)
+    payload.pop("plan_sha256")
+    plan["plan_sha256"] = canonical_sha256(payload)
+    root = tmp_path / "wrong-sap"
+    _write_json(root / "campaign-plan.json", plan)
+    with pytest.raises(FormalArchiveError, match="SAP SHA-256 mismatch"):
+        create_formal_campaign_archive(
+            source_root=root,
+            archive_path=tmp_path / "wrong-sap.tar.gz",
+        )

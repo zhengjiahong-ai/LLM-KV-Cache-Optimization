@@ -14,6 +14,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from kvopt.workload.phase5_dual_stratum_protocol import SAP_SHA256, SAP_VERSION
 from kvopt.workload.phase5_formal_protocol_validator import (
     ProtocolBundle,
     require_execution_ready,
@@ -128,8 +129,10 @@ def build_run_input_manifest(
 
     dual_bound = sap_sha256 is not None
     if dual_bound:
-        if sap_version != "phase5.dual-stratum-sap.v1":
+        if sap_version != SAP_VERSION:
             raise Phase5ManifestError("dual-stratum SAP version is invalid")
+        if sap_sha256 != SAP_SHA256:
+            raise Phase5ManifestError("dual-stratum SAP SHA-256 mismatch")
         if analysis_role not in {"CALIBRATION", "FORMAL", "EVALUATION"}:
             raise Phase5ManifestError("dual-stratum analysis_role is invalid")
         _require_nonempty(right_censoring_status, "right_censoring_status")
@@ -234,8 +237,10 @@ def validate_run_input_manifest(
         raise Phase5ManifestError("unsupported run input manifest schema")
     if schema_version == "phase5.run_input_manifest.v2":
         _require_sha256(manifest["sap_sha256"], "sap_sha256")
-        if manifest["sap_version"] != "phase5.dual-stratum-sap.v1":
+        if manifest["sap_version"] != SAP_VERSION:
             raise Phase5ManifestError("run input SAP version mismatch")
+        if manifest["sap_sha256"] != SAP_SHA256:
+            raise Phase5ManifestError("run input SAP SHA-256 mismatch")
         if manifest["analysis_role"] not in {"CALIBRATION", "FORMAL", "EVALUATION"}:
             raise Phase5ManifestError("run input analysis role is invalid")
         _require_nonempty(manifest["right_censoring_status"], "right_censoring_status")
@@ -386,6 +391,8 @@ def validate_run_result_manifest(
         ):
             if result[field] != run_input_manifest.get(field):
                 raise Phase5ManifestError(f"run result {field} mismatch")
+        if result["sap_sha256"] != SAP_SHA256 or result["sap_version"] != SAP_VERSION:
+            raise Phase5ManifestError("run result SAP identity mismatch")
     if result["run_id"] != run_input_manifest.get("run_id"):
         raise Phase5ManifestError("run result run_id mismatch")
     if result["run_input_manifest_sha256"] != manifest_sha256(run_input_manifest):
@@ -473,6 +480,8 @@ def validate_archive_envelope(
         ):
             if envelope[field] != run_result_manifest.get(field):
                 raise Phase5ManifestError(f"archive envelope {field} mismatch")
+        if envelope["sap_sha256"] != SAP_SHA256 or envelope["sap_version"] != SAP_VERSION:
+            raise Phase5ManifestError("archive envelope SAP identity mismatch")
     if envelope["envelope_is_external_to_archive"] is not True:
         raise Phase5ManifestError("archive envelope must remain external to the archive")
     if envelope["run_id"] != run_result_manifest.get("run_id"):
