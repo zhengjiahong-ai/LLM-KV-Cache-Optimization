@@ -29,6 +29,17 @@ def _write(path: Path, value: Mapping[str, object]) -> None:
     temporary.replace(path)
 
 
+def prepare_formal_runtime_workdir(*, output_root: Path, run_id: str) -> Path:
+    """Create an isolated cwd for relative files emitted by a Formal runtime."""
+
+    runtime_root = output_root.resolve() / ".runtime-workdirs"
+    workdir = runtime_root / run_id
+    if workdir.exists():
+        raise FormalCampaignError(f"Formal runtime workdir already exists: {run_id}")
+    workdir.mkdir(parents=True)
+    return workdir
+
+
 def validate_formal_execution_order(plan: Mapping[str, object]) -> tuple[dict[str, object], ...]:
     rows = plan.get("runs")
     if not isinstance(rows, list) or len(rows) != 192:
@@ -100,6 +111,10 @@ def run_formal_campaign(
         archive = output_root / f"{run_id}.tar.gz"
         if run_output.exists() or archive.exists():
             raise FormalCampaignError(f"Formal output already exists: {run_id}")
+        runtime_workdir = prepare_formal_runtime_workdir(
+            output_root=output_root,
+            run_id=run_id,
+        )
         environment = os.environ.copy()
         environment.update(
             {
@@ -139,7 +154,7 @@ def run_formal_campaign(
                 "--archive",
                 str(archive.resolve()),
             ],
-            cwd=repository,
+            cwd=runtime_workdir,
             env=environment,
             check=False,
         )
