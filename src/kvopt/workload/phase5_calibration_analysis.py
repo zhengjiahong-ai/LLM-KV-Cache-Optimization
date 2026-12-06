@@ -112,18 +112,24 @@ def materialize_calibration_run_record(
     run_result: Mapping[str, object],
     evidence_validation: Mapping[str, object],
     native_evidence: Sequence[Mapping[str, object]],
+    execution_role: str = "CALIBRATION",
 ) -> dict[str, object]:
     """Derive one run-level E-C value without consuming policy aggregates."""
 
     contract = _object(run_contract, "run contract")
+    if execution_role not in {"CALIBRATION", "FORMAL"}:
+        raise CalibrationAnalysisError("unknown execution role")
+    expected_formal_authorization = execution_role == "FORMAL"
     if (
         contract.get("status") != "READY_FOR_SINGLE_EXECUTION"
-        or contract.get("formal_execution_authorized") is not False
+        or contract.get("formal_execution_authorized") is not expected_formal_authorization
         or run_result.get("status") != "PASS"
         or evidence_validation.get("status") != "PASS"
         or evidence_validation.get("nec_materialization_ready") is not True
     ):
-        raise CalibrationAnalysisError("Calibration archive is not a PASS N/E/C input")
+        raise CalibrationAnalysisError(
+            f"{execution_role.title()} archive is not a PASS N/E/C input"
+        )
     enqueue_value = contract.get("expected_native_enqueue_order")
     inputs_value = contract.get("request_inputs")
     if (
@@ -308,8 +314,20 @@ def materialize_calibration_run_record(
         or not isinstance(repeat_index, int)
     ):
         raise CalibrationAnalysisError("run statistical identity is invalid")
+    stratum = contract.get("stratum", "SWE_BENCH")
+    if execution_role == "CALIBRATION" and stratum != "SWE_BENCH":
+        raise CalibrationAnalysisError("Calibration N/E/C input must be SWE_BENCH")
+    if execution_role == "FORMAL" and stratum not in {
+        "SWE_BENCH",
+        "BFCL_DERIVED_CONTROLLED_TIMING",
+    }:
+        raise CalibrationAnalysisError("Formal N/E/C input has unknown stratum")
     detail = {
-        "schema_version": "phase5.calibration_run_nec.v1",
+        "schema_version": (
+            "phase5.formal_run_nec.v1"
+            if execution_role == "FORMAL"
+            else "phase5.calibration_run_nec.v1"
+        ),
         "run_id": run_id,
         "system_id": system_id,
         "group_id": group_id,
@@ -325,12 +343,12 @@ def materialize_calibration_run_record(
     }
     record = {
         "run_id": run_id,
-        "stratum": "SWE_BENCH",
+        "stratum": stratum,
         "group_id": group_id,
         "system_id": system_id,
         "repeat_index": repeat_index,
         "status": "PASS",
-        "formal_group": False,
+        "formal_group": execution_role == "FORMAL",
         "recomputed_tokens_E_minus_C": totals["E_minus_C"],
         "request_count": len(request_rows),
         "total_N": totals["N"],

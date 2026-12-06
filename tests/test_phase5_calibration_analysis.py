@@ -134,6 +134,36 @@ def test_materializes_independent_run_level_e_minus_c() -> None:
     )
 
 
+def test_formal_role_preserves_stratum_and_requires_formal_authorization() -> None:
+    contract, run, validation, evidence = _inputs()
+    contract.update(
+        {
+            "formal_execution_authorized": True,
+            "stratum": "BFCL_DERIVED_CONTROLLED_TIMING",
+        }
+    )
+    result = materialize_calibration_run_record(
+        run_contract=contract,
+        run_result=run,
+        evidence_validation=validation,
+        native_evidence=evidence,
+        execution_role="FORMAL",
+    )
+    assert result["record"]["formal_group"] is True
+    assert result["record"]["stratum"] == "BFCL_DERIVED_CONTROLLED_TIMING"
+    assert result["detail"]["schema_version"] == "phase5.formal_run_nec.v1"
+
+    contract["formal_execution_authorized"] = False
+    with pytest.raises(CalibrationAnalysisError, match="Formal archive"):
+        materialize_calibration_run_record(
+            run_contract=contract,
+            run_result=run,
+            evidence_validation=validation,
+            native_evidence=evidence,
+            execution_role="FORMAL",
+        )
+
+
 def test_rejects_c_larger_than_independently_derived_e() -> None:
     contract, run, validation, evidence = _inputs()
     evidence[2]["payload"]["native_apc_block_hashes"] = ["f" * 64] * 3
