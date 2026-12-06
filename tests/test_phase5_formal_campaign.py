@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import hashlib
+import json
+
 import pytest
 
 from kvopt.workload.phase5_formal_campaign import (
     FormalCampaignError,
     prepare_formal_runtime_workdir,
+    validate_completed_formal_prefix,
     validate_formal_execution_order,
 )
 
@@ -58,3 +62,40 @@ def test_formal_runtime_workdir_isolates_relative_official_outputs(
             output_root=output_root,
             run_id="phase5-formal-swe-G05-r1-continuum_official",
         )
+
+
+def test_formal_resume_accepts_only_validated_contiguous_prefix(
+    tmp_path, monkeypatch
+) -> None:
+    rows = validate_formal_execution_order(_plan())
+    archives = []
+    for index in range(2):
+        archive = tmp_path / f"run-{index}.tar.gz"
+        archive.write_bytes(f"archive-{index}".encode())
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        archives.append(
+            {
+                "run_id": f"run-{index}",
+                "archive_path": str(archive),
+                "archive_sha256": digest,
+                "internal_manifest_sha256": f"manifest-{index}",
+            }
+        )
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps({"completed": archives}), encoding="utf-8")
+    monkeypatch.setattr(
+        "kvopt.workload.phase5_formal_campaign.validate_phase5_evidence_archive",
+        lambda path: {
+            "status": "PASS",
+            "archive_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "internal_manifest_sha256": f"manifest-{path.stem.split('.')[0].split('-')[-1]}",
+        },
+    )
+
+    assert len(
+        validate_completed_formal_prefix(rows=rows, completed_ledger_path=ledger)
+    ) == 2
+    archives.reverse()
+    ledger.write_text(json.dumps({"completed": archives}), encoding="utf-8")
+    with pytest.raises(FormalCampaignError, match="contiguous prefix"):
+        validate_completed_formal_prefix(rows=rows, completed_ledger_path=ledger)

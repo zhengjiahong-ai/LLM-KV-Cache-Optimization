@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -29,6 +30,10 @@ def _write(path: Path, value: Mapping[str, object]) -> None:
     temporary.replace(path)
 
 
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def prepare_formal_runtime_workdir(*, output_root: Path, run_id: str) -> Path:
     """Create an isolated cwd for relative files emitted by a Formal runtime."""
 
@@ -54,6 +59,38 @@ def validate_formal_execution_order(plan: Mapping[str, object]) -> tuple[dict[st
     return normalized
 
 
+def validate_completed_formal_prefix(
+    *, rows: tuple[dict[str, object], ...], completed_ledger_path: Path
+) -> list[dict[str, object]]:
+    """Validate and import one contiguous prefix of immutable PASS archives."""
+
+    source = _load(completed_ledger_path.resolve())
+    completed = source.get("completed")
+    if not isinstance(completed, list) or not completed:
+        raise FormalCampaignError("completed Formal ledger has no PASS prefix")
+    if len(completed) >= len(rows) or any(not isinstance(row, Mapping) for row in completed):
+        raise FormalCampaignError("completed Formal prefix length is invalid")
+    expected_ids = [str(row["run_id"]) for row in rows[: len(completed)]]
+    observed_ids = [str(row.get("run_id")) for row in completed]
+    if observed_ids != expected_ids:
+        raise FormalCampaignError("completed Formal archives are not a contiguous prefix")
+    imported: list[dict[str, object]] = []
+    for row in completed:
+        archive = Path(str(row.get("archive_path", ""))).resolve()
+        if not archive.is_file() or _sha(archive) != row.get("archive_sha256"):
+            raise FormalCampaignError("completed Formal archive file identity differs")
+        validation = validate_phase5_evidence_archive(archive)
+        if (
+            validation.get("status") != "PASS"
+            or validation.get("archive_sha256") != row.get("archive_sha256")
+            or validation.get("internal_manifest_sha256")
+            != row.get("internal_manifest_sha256")
+        ):
+            raise FormalCampaignError("completed Formal archive validation differs")
+        imported.append(dict(row))
+    return imported
+
+
 def run_formal_campaign(
     *,
     repository: Path,
@@ -66,6 +103,7 @@ def run_formal_campaign(
     ledger_path: Path,
     project_python: Path,
     official_python: Path,
+    completed_ledger: Path | None = None,
 ) -> dict[str, object]:
     """Execute the frozen order once and stop on the first non-zero Run."""
 
@@ -92,18 +130,38 @@ def run_formal_campaign(
     if auth.get("formal_execution_authorized") is not True:
         raise FormalCampaignError("Formal Campaign lacks M1 authorization")
     rows = validate_formal_execution_order(plan)
+    completed = (
+        []
+        if completed_ledger is None
+        else validate_completed_formal_prefix(
+            rows=rows,
+            completed_ledger_path=completed_ledger,
+        )
+    )
+    start_position = len(completed)
     ledger: dict[str, object] = {
         "schema_version": "phase5.formal_first_serial_campaign.v1",
         "status": "RUNNING",
         "git_sha": head,
-        "completed": [],
-        "pending_run_ids": [row["run_id"] for row in rows],
+        "completed": completed,
+        "pending_run_ids": [row["run_id"] for row in rows[start_position:]],
         "failed": None,
         "automatic_retry_allowed": False,
+        "completed_prefix_source": (
+            None
+            if completed_ledger is None
+            else {
+                "ledger_path": str(completed_ledger.resolve()),
+                "ledger_sha256": _sha(completed_ledger.resolve()),
+                "validated_archive_count": start_position,
+            }
+        ),
     }
     _write(ledger_path, ledger)
     runner = repository / "scripts/spikes/run_phase5_formal.py"
-    for position, row in enumerate(rows, start=1):
+    for position, row in enumerate(
+        rows[start_position:], start=start_position + 1
+    ):
         run_id = str(row["run_id"])
         system_id = str(row["system_id"])
         python = official_python if system_id == "CONTINUUM_OFFICIAL" else project_python

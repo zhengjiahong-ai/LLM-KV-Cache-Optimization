@@ -177,6 +177,10 @@ def test_engine_core_install_dispatches_exact_calibration_system(monkeypatch) ->
         "group_id": "SWE_G01",
         "session_by_program": {"program": "session-1"},
         "trace_sha256_by_program": {"program": "a" * 64},
+        "program_by_request": {
+            "program:turn:1": "program",
+            "program:turn:2": "program",
+        },
     }
     result = _install(_core_with_free_blocks(2047), contract)
     assert observed["system_id"] == "A1_ORIGINAL"

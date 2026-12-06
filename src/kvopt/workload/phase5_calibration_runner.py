@@ -188,6 +188,10 @@ async def install_project_calibration_runtime(
                 program_id: row["source_trace_sha256"]
                 for program_id, row in program_rows.items()
             },
+            "program_by_request": {
+                str(row["request_id"]): str(row["program_id"])
+                for row in request_rows
+            },
         }
     )
     report = evidence.runtime_installation_report()

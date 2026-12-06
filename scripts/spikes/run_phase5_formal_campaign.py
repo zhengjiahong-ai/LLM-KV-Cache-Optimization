@@ -25,6 +25,7 @@ def main() -> int:
         "official-python",
     ):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--completed-ledger", type=Path)
     args = parser.parse_args()
     result = run_formal_campaign(
         repository=args.repository,
@@ -37,6 +38,7 @@ def main() -> int:
         ledger_path=args.ledger,
         project_python=args.project_python,
         official_python=args.official_python,
+        completed_ledger=args.completed_ledger,
     )
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

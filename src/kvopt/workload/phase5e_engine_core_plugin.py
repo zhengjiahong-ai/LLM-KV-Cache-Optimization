@@ -222,6 +222,7 @@ def _install(core: object, contract: Mapping[str, object]) -> dict[str, object]:
             group_id=contract.get("group_id"),
             session_by_program=contract.get("session_by_program"),
             trace_sha256_by_program=contract.get("trace_sha256_by_program"),
+            program_by_request=contract.get("program_by_request"),
         )
     install = install_phase5_calibration_runtime if calibration else install_phase5e_a3_runtime
     install_kwargs = {

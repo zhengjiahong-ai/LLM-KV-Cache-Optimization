@@ -247,6 +247,7 @@ class Phase5EProductionIntegration:
         self._calibration_group_id: str | None = None
         self._session_by_program: dict[str, str] = {}
         self._trace_sha256_by_program: dict[str, str] = {}
+        self._frozen_program_by_request: dict[str, ProgramIdentity] = {}
 
     def configure_frozen_request_ids(
         self, *, all_request_ids: object, first_wave_request_ids: object
@@ -288,6 +289,7 @@ class Phase5EProductionIntegration:
         group_id: object,
         session_by_program: object,
         trace_sha256_by_program: object,
+        program_by_request: object,
     ) -> None:
         if self.execution_role != "SWE_CALIBRATION":
             raise Phase5EProductionIntegrationError(
@@ -301,17 +303,27 @@ class Phase5EProductionIntegration:
             raise Phase5EProductionIntegrationError("Calibration Group identity is missing")
         if not isinstance(session_by_program, Mapping) or not isinstance(
             trace_sha256_by_program, Mapping
-        ):
+        ) or not isinstance(program_by_request, Mapping):
             raise Phase5EProductionIntegrationError(
                 "Calibration Program identity maps are malformed"
             )
         sessions = {str(key): str(value) for key, value in session_by_program.items()}
         traces = {str(key): str(value) for key, value in trace_sha256_by_program.items()}
+        request_programs = {
+            str(request_id): str(program_id)
+            for request_id, program_id in program_by_request.items()
+        }
         if (
             not sessions
             or set(sessions) != set(traces)
             or any(not key or not value for key, value in sessions.items())
             or any(len(value) != 64 for value in traces.values())
+            or self._all_request_ids is None
+            or set(request_programs) != set(self._all_request_ids)
+            or any(
+                not request_id or program_id not in sessions
+                for request_id, program_id in request_programs.items()
+            )
         ):
             raise Phase5EProductionIntegrationError(
                 "Calibration Program identity maps are incomplete"
@@ -319,6 +331,10 @@ class Phase5EProductionIntegration:
         self._calibration_group_id = group_id
         self._session_by_program = sessions
         self._trace_sha256_by_program = traces
+        self._frozen_program_by_request = {
+            request_id: ProgramIdentity(program_id)
+            for request_id, program_id in request_programs.items()
+        }
 
     def bind_request_identity(
         self, *, logical_request_id: str, external_request_id: str, internal_request_id: str
@@ -332,11 +348,21 @@ class Phase5EProductionIntegration:
                 f"logical_request_id={logical_request_id!r}, "
                 f"frozen_request_ids={tuple(sorted(self._all_request_ids))!r}"
             )
-        program_text, separator, _request = logical_request_id.partition(":")
-        if not separator or not program_text:
-            raise Phase5EProductionIntegrationError("logical request lacks Program identity")
+        if self.execution_role == "SWE_CALIBRATION":
+            program = self._frozen_program_by_request.get(logical_request_id)
+            if program is None:
+                raise Phase5EProductionIntegrationError(
+                    "logical request lacks frozen Program lineage"
+                )
+        else:
+            program_text, separator, _request = logical_request_id.partition(":")
+            if not separator or not program_text:
+                raise Phase5EProductionIntegrationError(
+                    "logical request lacks Program identity"
+                )
+            program = ProgramIdentity(program_text)
         self._logical_by_internal[internal_request_id] = logical_request_id
-        self._program_by_internal[internal_request_id] = ProgramIdentity(program_text)
+        self._program_by_internal[internal_request_id] = program
 
     def program_for_internal_request(self, request_id: str) -> ProgramIdentity:
         try:

@@ -421,6 +421,15 @@ def test_calibration_retains_terminal_prefixes_beyond_part_a_first_wave() -> Non
         all_request_ids=["program-1:turn:1", "program-1:turn:2"],
         first_wave_request_ids=["program-1:turn:1"],
     )
+    integration.configure_calibration_identities(
+        group_id="SWE_G01",
+        session_by_program={"program-1": "session-1"},
+        trace_sha256_by_program={"program-1": "a" * 64},
+        program_by_request={
+            "program-1:turn:1": "program-1",
+            "program-1:turn:2": "program-1",
+        },
+    )
     integration.bind_request_identity(
         logical_request_id="program-1:turn:2",
         external_request_id="run:program-1:turn:2",
@@ -460,6 +469,7 @@ def test_dva_allocation_identity_comes_from_engine_core_request_binding() -> Non
         group_id="SWE_G01",
         session_by_program={"program-1": "session-1"},
         trace_sha256_by_program={"program-1": "a" * 64},
+        program_by_request={"program-1:turn:1": "program-1"},
     )
     integration.bind_request_identity(
         logical_request_id="program-1:turn:1",
@@ -472,6 +482,42 @@ def test_dva_allocation_identity_comes_from_engine_core_request_binding() -> Non
         "group_id": "SWE_G01",
         "turn_id": "program-1:turn:1",
         "trace_sha256": "a" * 64,
+    }
+
+
+def test_dva_allocation_uses_explicit_bfcl_program_lineage() -> None:
+    integration = build_phase5_calibration_production_integration(
+        Phase5ERuntimeEventSource(), system_id="DVA_ER_V1"
+    )
+    logical_request_id = "bfcl_web_search_17:snippet:turn:1"
+    integration.configure_frozen_request_ids(
+        all_request_ids=[logical_request_id], first_wave_request_ids=[]
+    )
+    integration.configure_calibration_identities(
+        group_id="BFCL_DERIVED_G04",
+        session_by_program={
+            "bfcl_derived_program_017": "web_search_base_17"
+        },
+        trace_sha256_by_program={"bfcl_derived_program_017": "b" * 64},
+        program_by_request={
+            logical_request_id: "bfcl_derived_program_017"
+        },
+    )
+    integration.bind_request_identity(
+        logical_request_id=logical_request_id,
+        external_request_id=f"formal:{logical_request_id}",
+        internal_request_id="internal-bfcl-1",
+    )
+    integration.bind_dva_allocation_request("internal-bfcl-1")
+
+    assert integration._decision_program_session == (
+        "bfcl_derived_program_017",
+        "web_search_base_17",
+    )
+    assert integration._dva_decision_metadata == {
+        "group_id": "BFCL_DERIVED_G04",
+        "turn_id": logical_request_id,
+        "trace_sha256": "b" * 64,
     }
 
 

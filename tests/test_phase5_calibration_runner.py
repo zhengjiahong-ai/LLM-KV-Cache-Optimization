@@ -185,6 +185,9 @@ def test_project_runtime_installs_exact_engine_core_contract(monkeypatch) -> Non
     assert calls[0]["schema_version"] == "phase5.calibration_engine_core_install.v1"
     assert calls[0]["all_logical_request_ids"] == ["program-1:turn:1"]
     assert calls[0]["session_by_program"] == {"program-1": "session-1"}
+    assert calls[0]["program_by_request"] == {
+        "program-1:turn:1": "program-1"
+    }
     assert adapter_kwargs.get("collector_request_id_fallback_to_external") is None
     result = asyncio.run(project_timer_sink(runtime)({"candidate_id": "program-1"}))
     assert result == {"status": "PASS"}
