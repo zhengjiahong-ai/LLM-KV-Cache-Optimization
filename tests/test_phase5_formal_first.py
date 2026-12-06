@@ -132,3 +132,48 @@ def test_formal_first_evaluator_does_not_use_calibration_power_gate() -> None:
         for row in report["formal_covariance_by_stratum"].values()
     )
     assert report["strata"]["BFCL_DERIVED_CONTROLLED_TIMING"]["contrasts"]["A3_vs_A0"]["prospective_power_status"] == "NOT_ESTABLISHED_NO_BFCL_GPU_CALIBRATION"
+
+
+def test_formal_covariance_rank_uses_scale_aware_eigenspectrum() -> None:
+    rows = []
+    offsets = {
+        "NATIVE": 8_000_000.0,
+        "CONTINUUM_OFFICIAL": 7_000_000.0,
+        "CONTINUUM_ADAPTED": 6_000_000.0,
+        "A1_ORIGINAL": 5_000_000.0,
+        "A3_SUFFIX": 4_000_000.0,
+        "DVA_ER_V1": 3_000_000.0,
+    }
+    for stratum_index, stratum in enumerate(STRATA):
+        for group in range(1, 9):
+            for repeat in (1, 2):
+                for system_index, system in enumerate(SYSTEM_IDS):
+                    rows.append(
+                        {
+                            "run_id": f"{stratum}:g{group}:{system}:r{repeat}",
+                            "stratum": stratum,
+                            "group_id": f"{stratum}:g{group}",
+                            "repeat_index": repeat,
+                            "system_id": system,
+                            "status": "PASS",
+                            "metric_value": (
+                                1_000_000_000.0
+                                + offsets[system]
+                                + group * group * (system_index + 1)
+                                + repeat
+                                + stratum_index * 10_000.0
+                            ),
+                        }
+                    )
+    report = analyze_formal_first_groups(
+        rows,
+        sap_sha256=FORMAL_FIRST_SAP_SHA256,
+        bootstrap_resamples=20,
+        bootstrap_seed=11,
+    )
+    assert all(
+        covariance["covariance_rank"] <= 7
+        and covariance["covariance_min_eigenvalue"]
+        >= -covariance["covariance_psd_tolerance"]
+        for covariance in report["formal_covariance_by_stratum"].values()
+    )

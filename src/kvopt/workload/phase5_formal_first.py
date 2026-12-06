@@ -27,7 +27,6 @@ from .phase5_dual_stratum_protocol import (
     STRATA,
     _covariance_matrix,
     _formal_group_differences,
-    _matrix_rank,
     _symmetric_eigenvalues,
     analyze_dual_stratum_formal_groups,
 )
@@ -298,7 +297,13 @@ def analyze_formal_first_groups(
         eigenvalues = _symmetric_eigenvalues(covariance)
         spectral_scale = max(1.0, max(abs(value) for value in eigenvalues))
         tolerance = max(1.0e-12, 8.0 * math.ulp(1.0) * spectral_scale)
-        rank = _matrix_rank(covariance)
+        # The covariance is an 8-contrast Gram matrix built from eight
+        # centered Group vectors, so its mathematical rank cannot exceed
+        # seven.  Use the same scale-aware eigenspectrum threshold for both
+        # PSD and rank screening; the legacy absolute-tolerance elimination
+        # can promote a floating-point residual to a spurious eighth pivot
+        # when token-count covariance is large.
+        rank = sum(value > tolerance for value in eigenvalues)
         if min(eigenvalues) < -tolerance or rank > 7:
             raise FormalFirstProtocolError("Formal contrast covariance failed PSD/rank screening")
         formal_covariance[stratum] = {
