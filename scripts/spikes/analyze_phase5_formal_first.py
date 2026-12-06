@@ -14,6 +14,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--catalog", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--bootstrap-resamples", type=int, default=10_000)
     parser.add_argument("--bootstrap-seed", type=int, default=20_261_201)
     arguments = parser.parse_args()
@@ -23,6 +24,7 @@ def main() -> int:
         catalog_path=arguments.catalog,
         bootstrap_resamples=arguments.bootstrap_resamples,
         bootstrap_seed=arguments.bootstrap_seed,
+        checkpoint_path=arguments.checkpoint,
     )
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(
@@ -36,6 +38,7 @@ def main() -> int:
                 "stratum_counts": result["stratum_counts"],
                 "system_counts": result["system_counts"],
                 "offline_analysis_sha256": result["offline_analysis_sha256"],
+                "checkpoint": str(arguments.checkpoint.resolve()),
                 "output": str(arguments.output.resolve()),
                 "gpu_execution_performed": False,
             },

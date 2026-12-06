@@ -30,6 +30,9 @@ class FormalFirstAnalysisError(RuntimeError):
     """The accepted Formal corpus cannot be analyzed without changing evidence."""
 
 
+_CHECKPOINT_SCHEMA = "phase5.formal_first_analysis_checkpoint.v1"
+
+
 def _catalog_rows(catalog_path: Path) -> list[dict[str, object]]:
     value = json.loads(catalog_path.read_text(encoding="utf-8"))
     if not isinstance(value, list) or len(value) != 192:
@@ -101,21 +104,133 @@ def _materialize_archive(catalog_row: Mapping[str, object]) -> dict[str, object]
     return result
 
 
+def _checkpoint_payload(
+    *,
+    catalog_sha256: str,
+    rows: list[dict[str, object]],
+) -> dict[str, object]:
+    payload = {
+        "schema_version": _CHECKPOINT_SCHEMA,
+        "sap_version": FORMAL_FIRST_SAP_VERSION,
+        "sap_sha256": FORMAL_FIRST_SAP_SHA256,
+        "catalog_sha256": catalog_sha256,
+        "completed_prefix_count": len(rows),
+        "rows": rows,
+        "source_archives_modified": False,
+        "gpu_execution_performed": False,
+    }
+    return {**payload, "checkpoint_sha256": canonical_sha256(payload)}
+
+
+def _write_checkpoint(
+    *,
+    path: Path,
+    catalog_sha256: str,
+    rows: list[dict[str, object]],
+) -> None:
+    payload = _checkpoint_payload(catalog_sha256=catalog_sha256, rows=rows)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    candidate = path.with_name(path.name + ".tmp")
+    candidate.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    candidate.replace(path)
+
+
+def _load_checkpoint(
+    *,
+    path: Path,
+    catalog_sha256: str,
+    catalog_rows: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    if not path.exists():
+        return []
+    value = json.loads(path.read_text(encoding="utf-8"))
+    checkpoint = _object(value, "Formal analysis checkpoint")
+    supplied_sha = checkpoint.pop("checkpoint_sha256", None)
+    if supplied_sha != canonical_sha256(checkpoint):
+        raise FormalFirstAnalysisError("Formal analysis checkpoint digest mismatch")
+    if (
+        checkpoint.get("schema_version") != _CHECKPOINT_SCHEMA
+        or checkpoint.get("sap_version") != FORMAL_FIRST_SAP_VERSION
+        or checkpoint.get("sap_sha256") != FORMAL_FIRST_SAP_SHA256
+        or checkpoint.get("catalog_sha256") != catalog_sha256
+        or checkpoint.get("source_archives_modified") is not False
+        or checkpoint.get("gpu_execution_performed") is not False
+    ):
+        raise FormalFirstAnalysisError("Formal analysis checkpoint binding mismatch")
+    rows_value = checkpoint.get("rows")
+    if not isinstance(rows_value, list) or any(
+        not isinstance(row, Mapping) for row in rows_value
+    ):
+        raise FormalFirstAnalysisError("Formal analysis checkpoint rows are malformed")
+    rows = [dict(row) for row in rows_value]
+    if checkpoint.get("completed_prefix_count") != len(rows) or len(rows) > 192:
+        raise FormalFirstAnalysisError("Formal analysis checkpoint count mismatch")
+    for index, row in enumerate(rows):
+        catalog = catalog_rows[index]
+        if (
+            row.get("run_id") != catalog.get("run_id")
+            or row.get("archive_sha256") != catalog.get("archive_sha256")
+            or row.get("internal_manifest_sha256")
+            != catalog.get("internal_manifest_sha256")
+            or not isinstance(row.get("record"), Mapping)
+            or row["record"].get("run_id") != catalog.get("run_id")
+        ):
+            raise FormalFirstAnalysisError(
+                "Formal analysis checkpoint is not a validated Catalog prefix"
+            )
+    return rows
+
+
 def analyze_formal_first_catalog(
     *,
     catalog_path: Path,
     bootstrap_resamples: int = 10_000,
     bootstrap_seed: int = 20_261_201,
+    checkpoint_path: Path | None = None,
 ) -> dict[str, object]:
     """Validate, materialize and analyze all 192 immutable Formal archives."""
 
     catalog_path = catalog_path.resolve()
     catalog_rows = _catalog_rows(catalog_path)
-    records: list[dict[str, object]] = []
-    for ordinal, row in enumerate(catalog_rows, start=1):
+    catalog_sha256 = hashlib.sha256(catalog_path.read_bytes()).hexdigest()
+    checkpoint_rows = (
+        []
+        if checkpoint_path is None
+        else _load_checkpoint(
+            path=checkpoint_path.resolve(),
+            catalog_sha256=catalog_sha256,
+            catalog_rows=catalog_rows,
+        )
+    )
+    resumed_count = len(checkpoint_rows)
+    records = [dict(row["record"]) for row in checkpoint_rows]
+    if checkpoint_rows:
+        print(
+            f"CHECKPOINT_RESUMED: {len(checkpoint_rows)}/192 validated archives",
+            flush=True,
+        )
+    for ordinal, row in enumerate(
+        catalog_rows[len(checkpoint_rows) :], start=len(checkpoint_rows) + 1
+    ):
         result = _materialize_archive(row)
         record = dict(result["record"])
         records.append(record)
+        checkpoint_rows.append(
+            {
+                "run_id": record["run_id"],
+                "archive_sha256": result["archive_sha256"],
+                "internal_manifest_sha256": result["internal_manifest_sha256"],
+                "record": record,
+            }
+        )
+        if checkpoint_path is not None:
+            _write_checkpoint(
+                path=checkpoint_path.resolve(),
+                catalog_sha256=catalog_sha256,
+                rows=checkpoint_rows,
+            )
         print(f"[{ordinal:03d}/192] PASS {record['run_id']}", flush=True)
         # A single Native evidence stream can be hundreds of MiB.  The
         # request-level detail proves the run record but is not a statistical
@@ -155,7 +270,11 @@ def analyze_formal_first_catalog(
         "sap_version": FORMAL_FIRST_SAP_VERSION,
         "sap_sha256": FORMAL_FIRST_SAP_SHA256,
         "catalog_path": str(catalog_path),
-        "catalog_file_sha256": hashlib.sha256(catalog_path.read_bytes()).hexdigest(),
+        "catalog_file_sha256": catalog_sha256,
+        "checkpoint_path": (
+            None if checkpoint_path is None else str(checkpoint_path.resolve())
+        ),
+        "checkpoint_resumed_count": resumed_count,
         "archive_count": len(records),
         "stratum_counts": dict(sorted(stratum_counts.items())),
         "system_counts": dict(sorted(system_counts.items())),
