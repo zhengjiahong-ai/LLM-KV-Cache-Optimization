@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import tarfile
@@ -110,12 +111,18 @@ def analyze_formal_first_catalog(
 
     catalog_path = catalog_path.resolve()
     catalog_rows = _catalog_rows(catalog_path)
-    materialized = []
+    records: list[dict[str, object]] = []
     for ordinal, row in enumerate(catalog_rows, start=1):
         result = _materialize_archive(row)
-        materialized.append(result)
-        print(f"[{ordinal:03d}/192] PASS {result['record']['run_id']}", flush=True)
-    records = [dict(row["record"]) for row in materialized]
+        record = dict(result["record"])
+        records.append(record)
+        print(f"[{ordinal:03d}/192] PASS {record['run_id']}", flush=True)
+        # A single Native evidence stream can be hundreds of MiB.  The
+        # request-level detail proves the run record but is not a statistical
+        # input, so never retain it across archives on memory-limited CPU
+        # analysis instances.
+        del result
+        gc.collect()
     stratum_counts = Counter(str(row["stratum"]) for row in records)
     system_counts = Counter(str(row["system_id"]) for row in records)
     if stratum_counts != Counter(
@@ -149,7 +156,7 @@ def analyze_formal_first_catalog(
         "sap_sha256": FORMAL_FIRST_SAP_SHA256,
         "catalog_path": str(catalog_path),
         "catalog_file_sha256": hashlib.sha256(catalog_path.read_bytes()).hexdigest(),
-        "archive_count": len(materialized),
+        "archive_count": len(records),
         "stratum_counts": dict(sorted(stratum_counts.items())),
         "system_counts": dict(sorted(system_counts.items())),
         "records": records,
