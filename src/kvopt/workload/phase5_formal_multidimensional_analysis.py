@@ -219,10 +219,15 @@ def _decision_rows(
         forced = {} if forced_event is None else _payload(forced_event)
         outcome_event = outcomes.get(decision_id)
         outcome = {} if outcome_event is None else _payload(outcome_event)
-        candidates = forced.get("candidates")
-        candidates = candidates if isinstance(candidates, list) else []
-        selected_releases = forced.get("selected_releases")
-        selected_releases = selected_releases if isinstance(selected_releases, list) else []
+        forced_observed = forced_event is not None
+        candidates_value = forced.get("candidates")
+        candidates = candidates_value if isinstance(candidates_value, list) else None
+        selected_releases_value = forced.get("selected_releases")
+        selected_releases = (
+            selected_releases_value
+            if isinstance(selected_releases_value, list)
+            else None
+        )
         selected_blocks = plan.get("selected_native_block_ids")
         selected_blocks = selected_blocks if isinstance(selected_blocks, list) else []
         matched = outcome.get("matched_physical_block_ids")
@@ -235,7 +240,7 @@ def _decision_rows(
         pressure = _payload(pressures.get(str(boundary_id), {}))
         score_values = [
             float(value)
-            for candidate in candidates
+            for candidate in candidates or []
             if isinstance(candidate, Mapping)
             for value in [candidate.get("score", candidate.get("expected_recompute"))]
             if _finite(value) is not None
@@ -268,15 +273,18 @@ def _decision_rows(
                 "pressure_boundary_id": boundary_id,
                 "plan_event_index": plan_index,
                 "outcome_event_index": outcome_index,
-                "legal_candidate_count": len(candidates),
-                "multi_candidate": len(candidates) > 1,
-                "selected_entry_count": len(selected_releases),
+                "forced_decision_observed": forced_observed,
+                "legal_candidate_count": None if candidates is None else len(candidates),
+                "multi_candidate": None if candidates is None else len(candidates) > 1,
+                "selected_entry_count": (
+                    None if selected_releases is None else len(selected_releases)
+                ),
                 "planned_victim_block_count": len(selected_blocks),
                 "actual_matched_victim_block_count": len(matched),
                 "actual_unmatched_victim_block_count": len(unmatched),
                 "actual_hashless_victim_block_count": len(hashless),
                 "planned_actual_block_count_difference": len(selected_blocks) - len(matched),
-                "candidate_score_count": len(score_values),
+                "candidate_score_count": None if candidates is None else len(score_values),
                 "candidate_score_minimum": None if not score_values else min(score_values),
                 "candidate_score_maximum": None if not score_values else max(score_values),
                 "candidate_score_range": (
@@ -461,7 +469,12 @@ def _compact_run(
         "total_N_minus_C": sum(int(row["N_minus_C"]) for row in request_rows),
         "eligible_prefix_hit_counts": dict(sorted(hit_counts.items())),
         "decision_count": len(decisions),
-        "multi_candidate_decision_count": sum(bool(row["multi_candidate"]) for row in decisions),
+        "candidate_observed_decision_count": sum(
+            row["forced_decision_observed"] for row in decisions
+        ),
+        "multi_candidate_decision_count": sum(
+            row["multi_candidate"] is True for row in decisions
+        ),
         "adapter_observed_activity_start_timestamp": (
             None if not adapter_timestamps else min(adapter_timestamps)
         ),
@@ -860,6 +873,12 @@ def analyze_formal_multidimensional(
                 "coverage_fraction": None if not rows else observed / len(rows),
             }
         )
+        if rows and observed == 0:
+            row["source_class"] = _MISSING
+            row["notes"] = (
+                f"{row['notes']}; required raw landmarks have zero coverage in the "
+                "accepted 192-run corpus"
+            )
     raw_path_coverage: Counter[tuple[str, str]] = Counter()
     for checkpoint in checkpoints:
         for source, paths in checkpoint["raw_field_paths"].items():
@@ -919,6 +938,83 @@ def analyze_formal_multidimensional(
     }
     for name, value in documents.items():
         (output_root / name).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    by_key = {
+        (row["stratum"], row["system_id"]): row
+        for row in cross["by_stratum_system"]
+    }
+    paired_key: dict[tuple[str, str], list[Mapping[str, object]]] = defaultdict(list)
+    for row in cross["paired_vs_a0"]:
+        paired_key[(str(row["stratum"]), str(row["system_id"]))].append(row)
+
+    def paired_mean(stratum: str, system: str, metric: str) -> float | None:
+        return _summary(
+            [
+                value
+                for row in paired_key[(stratum, system)]
+                for value in [_finite(row["differences"].get(metric))]
+                if value is not None
+            ]
+        )["mean"]  # type: ignore[return-value]
+
+    def relative(delta: float | None, baseline: float | None) -> float | None:
+        if delta is None or baseline in {None, 0.0}:
+            return None
+        return delta / baseline
+
+    key_findings = []
+    for stratum in ("SWE_BENCH", "BFCL_DERIVED_CONTROLLED_TIMING"):
+        baseline = by_key[(stratum, "CONTINUUM_ADAPTED")]
+        for system in ("A1_ORIGINAL", "A3_SUFFIX", "DVA_ER_V1"):
+            target = by_key[(stratum, system)]
+            ec_delta = paired_mean(stratum, system, "total_E_minus_C")
+            activity_delta = paired_mean(
+                stratum, system, "adapter_observed_activity_span_seconds"
+            )
+            baseline_ec = _finite(baseline["metrics"]["total_E_minus_C"]["mean"])
+            baseline_activity = _finite(
+                baseline["metrics"]["adapter_observed_activity_span_seconds"]["mean"]
+            )
+            target_latency = _finite(
+                target["request_metrics"]["adapter_observed_request_latency_seconds"]["mean"]
+            )
+            baseline_latency = _finite(
+                baseline["request_metrics"]["adapter_observed_request_latency_seconds"]["mean"]
+            )
+            latency_delta = (
+                None
+                if target_latency is None or baseline_latency is None
+                else target_latency - baseline_latency
+            )
+            key_findings.append(
+                {
+                    "stratum": stratum,
+                    "system_id": system,
+                    "reference_system_id": "CONTINUUM_ADAPTED",
+                    "E_minus_C_paired_mean_difference": ec_delta,
+                    "E_minus_C_relative_difference": relative(ec_delta, baseline_ec),
+                    "adapter_activity_paired_mean_difference_seconds": activity_delta,
+                    "adapter_activity_relative_difference": relative(
+                        activity_delta, baseline_activity
+                    ),
+                    "request_latency_mean_difference_seconds": latency_delta,
+                    "request_latency_relative_difference": relative(
+                        latency_delta, baseline_latency
+                    ),
+                }
+            )
+    documents["key_findings.json"] = {
+        "schema_version": "phase5.formal_multidimensional_key_findings.v1",
+        "comparisons_vs_a0": key_findings,
+        "queue_wait_status": "NOT_OBSERVABLE_ZERO_COVERAGE",
+        "scheduled_to_terminal_status": "NOT_OBSERVABLE_ZERO_COVERAGE",
+        "policy_overhead_localization": "NOT_IDENTIFIABLE_FROM_ARCHIVED_TIMESTAMPS",
+        "causal_attribution": "NOT_ESTABLISHED",
+    }
+    (output_root / "key_findings.json").write_text(
+        json.dumps(documents["key_findings.json"], indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
     report_lines = ["""# Phase 5 Formal multidimensional analysis
 
 ## Scope
@@ -929,7 +1025,7 @@ def analyze_formal_multidimensional(
 
 ## What is observable
 
-Request lifecycle events support Adapter-observed request latency, EngineCore queue wait, and EngineCore scheduled-to-terminal spans. These are same-clock-domain derived metrics. The archives also preserve request N/E/C, cache-hit class, frozen arrivals, candidate counts, selection plans, and physical eviction counts.
+Request lifecycle events support Adapter-observed request latency with complete coverage. The schema can represent EngineCore queue wait and scheduled-to-terminal spans, but the accepted corpus contains none of the required scheduler landmarks, so both metrics are `NOT_OBSERVABLE`. The archives also preserve request N/E/C, cache-hit class, frozen arrivals, candidate counts, selection plans, and physical eviction counts.
 
 ## What is not observable
 
@@ -974,12 +1070,52 @@ Repeat 1 and Repeat 2 are stability measurements inside one Group, not independe
         )
     report_lines.extend(
         [
-            "\n## Five research questions\n",
-            "1. Runtime efficiency differences are reported only for observed Adapter and EngineCore lifecycle spans; these must not be renamed full wall-clock duration.",
-            "2. Policy complexity overhead is not identifiable because enumeration, scoring, plan and physical-outcome timing landmarks were not archived.",
-            "3. Request cache reuse and observed request latency are both exported, but their association is descriptive and does not establish causal latency improvement.",
-            "4. Group and request tables preserve workload structure so heterogeneous SWE and BFCL results can be examined without pooling strata.",
-            "5. Cost-aware algorithms changed candidate selection and physical outcomes, while the accepted SAP v1.1 Formal analysis remains the authority for system-effect claims.",
+            "\n## Cost-aware systems relative to A0\n",
+            "| Stratum | System | E-C paired mean Δ | E-C relative Δ | Adapter activity paired mean Δ (s) | Activity relative Δ | Request latency mean Δ (s) | Latency relative Δ |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for row in key_findings:
+        report_lines.append(
+            "| {stratum} | {system} | {ec} | {ec_rel} | {activity} | {activity_rel} | {latency} | {latency_rel} |".format(
+                stratum=row["stratum"],
+                system=row["system_id"],
+                ec=display(row["E_minus_C_paired_mean_difference"]),
+                ec_rel=display(
+                    None
+                    if row["E_minus_C_relative_difference"] is None
+                    else 100 * row["E_minus_C_relative_difference"]
+                )
+                + "%",
+                activity=display(row["adapter_activity_paired_mean_difference_seconds"]),
+                activity_rel=display(
+                    None
+                    if row["adapter_activity_relative_difference"] is None
+                    else 100 * row["adapter_activity_relative_difference"]
+                )
+                + "%",
+                latency=display(row["request_latency_mean_difference_seconds"]),
+                latency_rel=display(
+                    None
+                    if row["request_latency_relative_difference"] is None
+                    else 100 * row["request_latency_relative_difference"]
+                )
+                + "%",
+            )
+        )
+    report_lines.extend(
+        [
+            "\n## Answers to the five research questions\n",
+            "1. **Runtime efficiency differs.** A3's SWE E-C reduction coexists with longer Adapter activity and request latency; in BFCL A3 is worse on both E-C and observed timing. A1 has no stable joint benefit. DVA-ER has near-zero E-C benefit and very large observed runtime cost.",
+            "2. **Policy complexity has a system-level cost, but its exact component is not identifiable.** Enumeration/scoring/plan/outcome timing landmarks were not archived, so the extra time cannot be causally assigned to scoring alone.",
+            "3. **Cache improvement does not establish latency improvement.** Request cache reuse and Adapter-observed latency are both available, but A3's SWE cache improvement did not translate into lower observed request latency.",
+            "4. **Workload heterogeneity is substantial.** SWE and BFCL have different request sizes, arrival structure, hit composition and decision frequency. They remain separate strata; BFCL fixed timing is controlled synthetic timing only.",
+            "5. **The algorithms changed mechanism-level behavior more consistently than system outcomes.** A3 has a workload-specific SWE recomputation signal with a timing tradeoff; A1 lacks stable gains; DVA-ER's present implementation is dominated by runtime overhead. Formal SAP v1.1 inference remains unchanged.",
+            "\n## Coverage limitations\n",
+            "- Queue-wait and scheduled-to-terminal landmarks have zero coverage in the accepted corpus and are `NOT_OBSERVABLE` for this analysis.",
+            "- Full Run wall time, TTFT, TPOT, throughput, policy-stage durations and hardware telemetry remain `NOT_OBSERVABLE`.",
+            "- Adapter activity spans and Adapter-observed request latency are real same-clock observations, but they are not substitutes for full wall time or TTFT.",
+            "- No missing value was imputed, and no Archive mtime, Archive size or Token count was used as runtime.",
         ]
     )
     report = "\n".join(report_lines) + "\n"

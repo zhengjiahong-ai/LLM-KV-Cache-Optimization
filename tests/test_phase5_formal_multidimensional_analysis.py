@@ -50,6 +50,23 @@ def test_decision_rows_label_downstream_join_noncausal() -> None:
     assert rows[0]["policy_decision_duration_seconds"] is None
 
 
+def test_missing_forced_decision_is_missing_candidate_inventory_not_zero() -> None:
+    identity = {"run_id": "run", "stratum": "SWE_BENCH", "group_id": "g", "repeat_index": 1, "system_id": "A3_SUFFIX"}
+    events = [
+        {"event_index": 1, "event_type": "NATIVE_ENTRY_RELEASE_SELECTION_PLAN", "payload": {"decision_id": "d", "selected_native_block_ids": [1]}},
+        {"event_index": 2, "event_type": "NATIVE_ENTRY_RELEASE_PHYSICAL_OUTCOME", "payload": {"decision_id": "d", "matched_physical_block_ids": [1]}},
+    ]
+    row = _decision_rows(
+        run_identity=identity,
+        native_events=events,
+        request_nec={},
+    )[0]
+    assert row["forced_decision_observed"] is False
+    assert row["legal_candidate_count"] is None
+    assert row["multi_candidate"] is None
+    assert row["selected_entry_count"] is None
+
+
 def test_inventory_marks_hardware_and_true_ttft_unobservable() -> None:
     rows = {row["metric"]: row for row in _inventory()}
     assert rows["ttft"]["source_class"] == "NOT_OBSERVABLE"
