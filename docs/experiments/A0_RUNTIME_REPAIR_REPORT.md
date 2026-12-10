@@ -112,6 +112,5 @@ Before GPU execution:
 4. prove Native BlockPool ownership and physical outcome remain intact;
 5. confirm Repaired A0 and Repaired A3 installation reports bind the same
    Foundation contract;
-6. rerun the CPU suite in a clean checkout.
 
 No GPU run has been started by this repair.
