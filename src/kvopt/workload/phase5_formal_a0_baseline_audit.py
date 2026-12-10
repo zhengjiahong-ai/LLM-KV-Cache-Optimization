@@ -49,8 +49,13 @@ def _mapping(value: object, label: str) -> Mapping[str, object]:
 
 
 def _catalog_paths(catalog_path: Path) -> tuple[Path, ...]:
-    catalog = _mapping(json.loads(catalog_path.read_text(encoding="utf-8")), "catalog")
-    runs = catalog.get("runs")
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    if isinstance(catalog, list):
+        runs = catalog
+    elif isinstance(catalog, Mapping):
+        runs = catalog.get("runs")
+    else:
+        runs = None
     if not isinstance(runs, list) or len(runs) != 192:
         raise Phase5FormalA0BaselineAuditError("Formal catalog must contain 192 runs")
     paths: list[Path] = []

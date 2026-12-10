@@ -79,7 +79,9 @@ def test_source_audit_detects_fixed_cold_start_and_native_project_scheduler() ->
     assert result["official_engine_requests_continuum_scheduler"] is True
 
 
-def test_audit_confirms_project_foundation_gap(tmp_path: Path) -> None:
+def test_audit_confirms_project_foundation_gap_from_canonical_array_catalog(
+    tmp_path: Path,
+) -> None:
     runs = []
     for index in range(192):
         system = SYSTEMS[index % len(SYSTEMS)]
@@ -87,7 +89,7 @@ def test_audit_confirms_project_foundation_gap(tmp_path: Path) -> None:
         _archive(path, index=index, system_id=system)
         runs.append({"archive_path": str(path)})
     catalog = tmp_path / "catalog.json"
-    catalog.write_text(json.dumps({"runs": runs}), encoding="utf-8")
+    catalog.write_text(json.dumps(runs), encoding="utf-8")
 
     result = audit_formal_a0_baseline(catalog)
 
@@ -103,3 +105,18 @@ def test_audit_confirms_project_foundation_gap(tmp_path: Path) -> None:
         "official_vs_a0_is_algorithm_only_comparison": False,
         "a1_a3_dva_share_affected_foundation": True,
     }
+
+
+def test_audit_accepts_legacy_object_catalog(tmp_path: Path) -> None:
+    runs = []
+    for index in range(192):
+        system = SYSTEMS[index % len(SYSTEMS)]
+        path = tmp_path / f"run-{index}.tar.gz"
+        _archive(path, index=index, system_id=system)
+        runs.append({"archive_path": str(path)})
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"runs": runs}), encoding="utf-8")
+
+    result = audit_formal_a0_baseline(catalog)
+
+    assert result["status"] == "PASS_BASELINE_IMPLEMENTATION_GAP_CONFIRMED"
