@@ -69,8 +69,8 @@
   },
   "cpu_tests": {
     "focused": "113 passed",
-    "full_repository": "2605 passed, 16 skipped, 1 dirty-worktree authorization test deselected",
-    "clean_checkout_rerun_required": true
+    "full_repository": "2606 passed, 16 skipped in clean working tree at d0b355409cbb5e8a9a3219d878663d3f4603456c",
+    "clean_checkout_rerun_required": false
   },
   "gpu_gate": "CLOSED_UNTIL_NATIVE_RUNTIME_CONFORMANCE"
 }

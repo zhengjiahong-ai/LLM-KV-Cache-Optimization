@@ -85,10 +85,10 @@ Covered behavior includes:
 - controlled policy order and admission derived from Native SchedulerOutput;
 - historical mode compatibility.
 
-The full repository run with the legacy dirty-worktree authorization test
-explicitly deferred produced `2605 passed, 16 skipped, 1 deselected`. The
-deselected Phase 2E test intentionally rejects any dirty working tree and must
-be rerun after the repair commit in a clean checkout.
+The complete repository suite was rerun at repair HEAD
+`d0b355409cbb5e8a9a3219d878663d3f4603456c` with a clean working tree and
+produced `2606 passed, 16 skipped`. This includes the Phase 2E authorization
+test that intentionally rejects dirty working trees.
 
 ## TTL validation states
 
