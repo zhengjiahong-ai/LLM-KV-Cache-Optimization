@@ -10,6 +10,13 @@ import subprocess
 import time
 from pathlib import Path
 
+from kvopt.workload.phase5_a0_diagnostic_execution import (
+    MANIFEST_SCHEMA as A0_DIAGNOSTIC_MANIFEST_SCHEMA,
+)
+from kvopt.workload.phase5_a0_diagnostic_execution import (
+    claim_diagnostic_run_once,
+    materialize_diagnostic_run_contract,
+)
 from kvopt.workload.phase5_calibration_archive import normalize_calibration_native_evidence
 from kvopt.workload.phase5_calibration_runner import (
     build_calibration_request_inputs,
@@ -36,7 +43,12 @@ def _head(repository: Path) -> str:
 
 def _prepare(arguments: argparse.Namespace) -> tuple[dict[str, object], Path, object]:
     repository = arguments.repository.resolve()
-    contract = materialize_formal_run_contract(
+    manifest = json.loads(arguments.execution_manifest.read_text(encoding="utf-8"))
+    diagnostic = manifest.get("schema_version") == A0_DIAGNOSTIC_MANIFEST_SCHEMA
+    materializer = (
+        materialize_diagnostic_run_contract if diagnostic else materialize_formal_run_contract
+    )
+    contract = materializer(
         execution_manifest_path=arguments.execution_manifest.resolve(),
         campaign_plan_path=arguments.campaign_plan.resolve(),
         authorization_path=arguments.authorization.resolve(),
@@ -55,7 +67,8 @@ def _prepare(arguments: argparse.Namespace) -> tuple[dict[str, object], Path, ob
     ).stdout.strip()
     if dirty:
         raise FormalRunContractError("Formal execution requires a clean worktree")
-    claim = claim_formal_run_once(
+    claim_function = claim_diagnostic_run_once if diagnostic else claim_formal_run_once
+    claim = claim_function(
         state_root=arguments.state_root.resolve(), run_contract=contract, git_sha=head
     )
     try:
@@ -134,9 +147,7 @@ async def _run(
             max_tokens=128,
             ignore_eos=False,
         )
-        requests = build_calibration_request_inputs(
-            run_contract=contract, sampling_params=sampling
-        )
+        requests = build_calibration_request_inputs(run_contract=contract, sampling_params=sampling)
         controller = await execute_calibration_replay(
             run_id=str(contract["run_id"]),
             expected_enqueue_order=contract["expected_native_enqueue_order"],
