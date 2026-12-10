@@ -277,6 +277,13 @@ def install_scheduler_hook(*, mode: SchedulerMode, runtime: Any, policy: Any) ->
         if actual_ids != expected_ids:
             raise ValueError("scheduler policy returned unknown request IDs")
 
+        observe_order = getattr(runtime, "scheduler_order_observed", None)
+        if callable(observe_order):
+            observe_order(
+                native_request_ids,
+                tuple(request_id.value for request_id in ordered_ids),
+            )
+
         if mode is SchedulerMode.CONTROLLED:
             by_native_id = {request.request_id: request for request in waiting}
             reordered = [
@@ -285,7 +292,28 @@ def install_scheduler_hook(*, mode: SchedulerMode, runtime: Any, policy: Any) ->
             ]
             scheduler.waiting.clear()
             scheduler.waiting.extend(reordered)
-        return original_schedule(scheduler, *args, **kwargs)
+        result = original_schedule(scheduler, *args, **kwargs)
+        if mode is SchedulerMode.CONTROLLED:
+            observe_admission = getattr(runtime, "scheduler_admitted", None)
+            if callable(observe_admission):
+                scheduled_new = getattr(result, "scheduled_new_reqs", None)
+                if not isinstance(scheduled_new, (list, tuple)):
+                    raise TypeError(
+                        "controlled diagnostic requires SchedulerOutput.scheduled_new_reqs"
+                    )
+                admitted: list[str] = []
+                for row in scheduled_new:
+                    request_id = getattr(row, "req_id", None)
+                    if request_id is None:
+                        request_id = getattr(row, "request_id", None)
+                    if not isinstance(request_id, str) or not request_id:
+                        raise TypeError(
+                            "scheduled_new_reqs row lacks Native request identity"
+                        )
+                    admitted.append(request_id)
+                if admitted:
+                    observe_admission(tuple(admitted))
+        return result
 
     Scheduler.schedule = retained_schedule
     Scheduler._kvopt_scheduler_installed = True

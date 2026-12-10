@@ -150,7 +150,7 @@ def test_engine_core_install_dispatches_exact_calibration_system(monkeypatch) ->
     monkeypatch.setattr(
         "kvopt.workload.phase5e_engine_core_plugin."
         "build_phase5_calibration_production_integration",
-        lambda _source, *, system_id: (
+        lambda _source, *, system_id, foundation_mode="CACHE_ONLY_HISTORICAL": (
             integration if system_id == "A1_ORIGINAL" else None
         ),
     )

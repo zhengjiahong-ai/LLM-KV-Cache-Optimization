@@ -413,6 +413,141 @@ def test_calibration_factory_installs_dva_selector() -> None:
     assert integration._dva_adapter.candidate_id == "DVA_ER_V1"
 
 
+@pytest.mark.parametrize("system_id", ["CONTINUUM_ADAPTED", "A3_SUFFIX"])
+def test_full_system_diagnostic_uses_shared_foundation_contract(system_id: str) -> None:
+    source = Phase5ERuntimeEventSource()
+    integration = build_phase5_calibration_production_integration(
+        source,
+        system_id=system_id,
+        foundation_mode="FULL_SYSTEM_DIAGNOSTIC_V1",
+    )
+    integration.configure_frozen_request_ids(
+        all_request_ids=["program-1:turn:1", "program-1:turn:2"],
+        first_wave_request_ids=[],
+    )
+    integration.configure_calibration_identities(
+        group_id="SWE_G05",
+        session_by_program={"program-1": "session-1"},
+        trace_sha256_by_program={"program-1": "a" * 64},
+        program_by_request={
+            "program-1:turn:1": "program-1",
+            "program-1:turn:2": "program-1",
+        },
+    )
+    integration.bind_request_identity(
+        logical_request_id="program-1:turn:1",
+        external_request_id="diagnostic:program-1:turn:1",
+        internal_request_id="internal-1",
+    )
+    integration.observe_terminal_request_snapshot(
+        RequestBlockSnapshot(
+            program_id=ProgramIdentity("program-1"),
+            request_id=RequestIdentity("internal-1"),
+            block_groups=((NativeBlockSnapshot(
+                block_id=7,
+                ref_count=0,
+                native_hash_hex=(b"f" * 32).hex(),
+                hash_num_tokens=16,
+                cache_group_id=0,
+                is_null=False,
+            ),),),
+            availability=ObservationAvailability.AVAILABLE,
+        ),
+        observed_at=2.0,
+        native_hash_process_id=str(os.getpid()),
+        native_hash_block_size=16,
+    )
+    record = next(iter(integration._terminal_records.values()))
+    assert record["ttl_decision"].ttl_seconds == 30.0
+    assert record["ttl_decision"].history_mode.value == "cold_start"
+    assert integration._manager is integration._foundation.retention
+    assert integration._foundation.report()["prefill_provider_call_count"] == 1
+    assert any(
+        row["event_type"] == "PREFILL_RELOAD_PROVIDER_QUERIED"
+        for row in source.snapshot()
+    )
+
+
+def test_full_system_diagnostic_rejects_non_diagnostic_project_system() -> None:
+    with pytest.raises(
+        Phase5EProductionIntegrationError,
+        match="restricted to Repaired A0/A3",
+    ):
+        build_phase5_calibration_production_integration(
+            Phase5ERuntimeEventSource(),
+            system_id="A1_ORIGINAL",
+            foundation_mode="FULL_SYSTEM_DIAGNOSTIC_V1",
+        )
+
+
+def test_full_system_g9_binds_actual_provider_and_history_inputs() -> None:
+    source = Phase5ERuntimeEventSource()
+    integration = build_phase5_calibration_production_integration(
+        source,
+        system_id="A3_SUFFIX",
+        foundation_mode="FULL_SYSTEM_DIAGNOSTIC_V1",
+    )
+    request_ids = [
+        *(f"p{index}:r1" for index in range(1, 5)),
+        *(f"p{index}:r2" for index in range(1, 5)),
+    ]
+    integration.configure_frozen_request_ids(
+        all_request_ids=request_ids,
+        first_wave_request_ids=[],
+    )
+    integration.configure_calibration_identities(
+        group_id="SWE_G05",
+        session_by_program={f"p{index}": f"s{index}" for index in range(1, 5)},
+        trace_sha256_by_program={f"p{index}": f"{index}" * 64 for index in range(1, 5)},
+        program_by_request={
+            request_id: request_id.split(":", 1)[0] for request_id in request_ids
+        },
+    )
+    source._mark_installed(
+        {
+            "status": "PASS",
+            "mode": "PHASE5_DIAGNOSTIC",
+            "same_engine_core": True,
+        },
+        integration,
+    )
+    for index in range(1, 5):
+        logical = f"p{index}:r1"
+        internal = f"internal:{logical}"
+        integration.bind_request_identity(
+            logical_request_id=logical,
+            external_request_id=f"diagnostic:{logical}",
+            internal_request_id=internal,
+        )
+        integration.observe_terminal_request_snapshot(
+            RequestBlockSnapshot(
+                program_id=ProgramIdentity(f"p{index}"),
+                request_id=RequestIdentity(internal),
+                block_groups=((NativeBlockSnapshot(
+                    block_id=index,
+                    ref_count=0,
+                    native_hash_hex=(bytes([index]) * 32).hex(),
+                    hash_num_tokens=16,
+                    cache_group_id=0,
+                    is_null=False,
+                ),),),
+                availability=ObservationAvailability.AVAILABLE,
+            ),
+            observed_at=float(index),
+            native_hash_process_id=str(os.getpid()),
+            native_hash_block_size=16,
+        )
+    manifest = integration.a3_retention_input_manifest()
+    assert evaluate_p5e_g9(manifest)["status"] == "PASS"
+    assert manifest["prefill"]["provider_id"] == (
+        "PHASE5_DIAGNOSTIC_APPROXIMATED_CONSTANT_0P01_V1"
+    )
+    assert manifest["prefill"]["observed_context_token_counts"] == [16, 16, 16, 16]
+    assert manifest["histories"]["server_gap"]["samples"] == []
+    assert manifest["checks"]["prefill_provider_invoked"] is True
+    assert "prefill_profile_hash_valid" not in manifest["checks"]
+
+
 def test_calibration_retains_terminal_prefixes_beyond_part_a_first_wave() -> None:
     integration = build_phase5_calibration_production_integration(
         Phase5ERuntimeEventSource(), system_id="A3_SUFFIX"

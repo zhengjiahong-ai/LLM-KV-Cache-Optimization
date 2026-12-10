@@ -13,7 +13,7 @@ import json
 import math
 import os
 from collections.abc import Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from kvopt.continuum.clock import SystemMonotonicClock
@@ -22,6 +22,7 @@ from kvopt.continuum.retention import RetentionManager
 from kvopt.continuum.selection import RetentionEntryKey
 from kvopt.continuum.snapshots import (
     RetentionEntrySnapshot,
+    SchedulingCandidate,
     TTLDecision,
     TTLHistoryMode,
     TTLInput,
@@ -44,6 +45,12 @@ from kvopt.profiling.experiment_events import (
 )
 from kvopt.runtime.vllm.retention_integration import RetentionRuntimeIntegration
 
+from .phase5_a0_full_system_foundation import (
+    PROJECT_SYSTEMS as FULL_SYSTEM_DIAGNOSTIC_SYSTEMS,
+)
+from .phase5_a0_full_system_foundation import (
+    Phase5A0FullSystemFoundation,
+)
 from .phase5_dva_candidate_adapter import DVAERCandidateAdapter
 from .phase5_dva_native_provider import DVAERNativeDecisionProvider
 from .phase5_dva_native_selection import (
@@ -175,6 +182,7 @@ class Phase5EProductionIntegration:
         *,
         system_id: str = "A3_SUFFIX",
         execution_role: str = "PART_A_CONFORMANCE",
+        foundation_mode: str = "CACHE_ONLY_HISTORICAL",
     ) -> None:
         if system_id not in {
             "NATIVE",
@@ -193,7 +201,29 @@ class Phase5EProductionIntegration:
         self.policy_id = str(SYSTEM_RUNTIME_CONTRACTS[system_id]["policy_id"])
         self.event_source = event_source
         self._clock = SystemMonotonicClock()
-        self._manager = RetentionManager(self._clock)
+        if foundation_mode not in {
+            "CACHE_ONLY_HISTORICAL",
+            "FULL_SYSTEM_DIAGNOSTIC_V1",
+        }:
+            raise Phase5EProductionIntegrationError("foundation mode is unsupported")
+        if (
+            foundation_mode == "FULL_SYSTEM_DIAGNOSTIC_V1"
+            and system_id not in FULL_SYSTEM_DIAGNOSTIC_SYSTEMS
+        ):
+            raise Phase5EProductionIntegrationError(
+                "Full-system diagnostic is restricted to Repaired A0/A3"
+            )
+        self.foundation_mode = foundation_mode
+        self._foundation = (
+            Phase5A0FullSystemFoundation(clock=self._clock, event_sink=event_source)
+            if foundation_mode == "FULL_SYSTEM_DIAGNOSTIC_V1"
+            else None
+        )
+        self._manager = (
+            self._foundation.retention
+            if self._foundation is not None
+            else RetentionManager(self._clock)
+        )
         self._registry = A2NativeSnapshotRegistry()
         self._depth = ChainDepthIndex()
         self._observer = _BoundForcedReleaseObserver(event_source)
@@ -243,6 +273,7 @@ class Phase5EProductionIntegration:
         self._dva_decision_metadata: dict[str, str] | None = None
         self._dva_live_context: dict[str, object] | None = None
         self._all_request_ids: frozenset[str] | None = None
+        self._ordered_request_ids: tuple[str, ...] | None = None
         self._first_wave_request_ids: frozenset[str] | None = None
         self._calibration_group_id: str | None = None
         self._session_by_program: dict[str, str] = {}
@@ -281,6 +312,7 @@ class Phase5EProductionIntegration:
                 "frozen EngineCore request identities are invalid"
             )
         self._all_request_ids = frozenset(all_request_ids)
+        self._ordered_request_ids = tuple(all_request_ids)
         self._first_wave_request_ids = frozenset(first_wave_request_ids)
 
     def configure_calibration_identities(
@@ -335,6 +367,15 @@ class Phase5EProductionIntegration:
             request_id: ProgramIdentity(program_id)
             for request_id, program_id in request_programs.items()
         }
+        if self._foundation is not None:
+            if self._ordered_request_ids is None:
+                raise Phase5EProductionIntegrationError(
+                    "Full-system Foundation lacks frozen request order"
+                )
+            self._foundation.configure(
+                ordered_request_ids=self._ordered_request_ids,
+                program_by_request=self._frozen_program_by_request,
+            )
 
     def bind_request_identity(
         self, *, logical_request_id: str, external_request_id: str, internal_request_id: str
@@ -363,6 +404,8 @@ class Phase5EProductionIntegration:
             program = ProgramIdentity(program_text)
         self._logical_by_internal[internal_request_id] = logical_request_id
         self._program_by_internal[internal_request_id] = program
+        if self._foundation is not None:
+            self._foundation.request_arrived(logical_request_id)
 
     def program_for_internal_request(self, request_id: str) -> ProgramIdentity:
         try:
@@ -380,6 +423,75 @@ class Phase5EProductionIntegration:
                 "Native request has no bound logical identity"
             ) from error
 
+    def scheduler_candidates(
+        self, request_ids: tuple[RequestIdentity, ...]
+    ) -> tuple[SchedulingCandidate, ...]:
+        """Return live Foundation candidates while retaining Native request IDs."""
+
+        if self._foundation is None:
+            raise Phase5EProductionIntegrationError(
+                "Program-aware Scheduler requires Full-system diagnostic mode"
+            )
+        logical_ids = tuple(self.logical_for_internal_request(value.value) for value in request_ids)
+        candidates = self._foundation.scheduler_candidates(logical_ids)
+        internal_by_logical = {
+            logical: internal for internal, logical in self._logical_by_internal.items()
+        }
+        return tuple(
+            replace(
+                candidate,
+                request_id=RequestIdentity(internal_by_logical[candidate.request_id.value]),
+            )
+            for candidate in candidates
+        )
+
+    def scheduler_admitted(self, internal_request_ids: tuple[str, ...]) -> None:
+        if self._foundation is None:
+            return
+        logical_ids = tuple(
+            self.logical_for_internal_request(value) for value in internal_request_ids
+        )
+        for logical_id in logical_ids:
+            self._foundation.request_admitted(logical_id)
+        self.event_source.emit(
+            {
+                "event_type": "PHASE5_PROGRAM_AWARE_ADMISSION_OBSERVED",
+                "payload": {
+                    "foundation_mode": self.foundation_mode,
+                    "logical_request_ids": list(logical_ids),
+                    "native_request_ids": list(internal_request_ids),
+                    "scheduler_mode": "CONTROLLED",
+                },
+            }
+        )
+
+    def scheduler_order_observed(
+        self,
+        native_candidate_ids: tuple[str, ...],
+        native_ordered_ids: tuple[str, ...],
+    ) -> None:
+        if self._foundation is None:
+            return
+        self.event_source.emit(
+            {
+                "event_type": "PHASE5_PROGRAM_AWARE_SCHEDULER_ORDER",
+                "payload": {
+                    "foundation_mode": self.foundation_mode,
+                    "native_candidate_ids": list(native_candidate_ids),
+                    "native_ordered_ids": list(native_ordered_ids),
+                    "logical_candidate_ids": [
+                        self.logical_for_internal_request(value)
+                        for value in native_candidate_ids
+                    ],
+                    "logical_ordered_ids": [
+                        self.logical_for_internal_request(value)
+                        for value in native_ordered_ids
+                    ],
+                    "policy": "ContinuumSchedulingPolicy",
+                    "scheduler_mode": "CONTROLLED",
+                },
+            }
+        )
     def bind_dva_allocation_request(self, internal_request_id: str) -> None:
         """Bind DVA identity from the request currently allocating Native KV."""
 
@@ -521,41 +633,63 @@ class Phase5EProductionIntegration:
         program = snapshot.program_id
         request = RequestIdentity(logical_id)
         prefix = PrefixIdentity(f"continuum.prefix.native_hash.v1:{native_hashes[-1]}")
-        ttl_input = TTLInput(
-            program_id=program,
-            request_id=request,
-            prefix_id=prefix,
-            decision_timestamp=observed_at,
-            next_tool_type=None,
-            global_server_gap_samples_seconds=(),
-            tool_server_gap_samples_seconds=(),
-            queue_delay_t_seconds=0.0,
-            eta=1.0,
-            prefill_reload_seconds=0.01,
-            default_ttl_seconds=_DEFAULT_TTL_SECONDS,
-            server_gap_history_provenance=InputProvenance(InputSource.OBSERVED),
-            queue_delay_provenance=InputProvenance(InputSource.OBSERVED),
-            eta_provenance=InputProvenance(InputSource.APPROXIMATED, "fully memoryful cold start"),
-            prefill_reload_provenance=InputProvenance(
-                InputSource.APPROXIMATED, "frozen bounded prefill profile"
-            ),
-            default_ttl_provenance=InputProvenance(
-                InputSource.APPROXIMATED, "explicit cold-start TTL"
-            ),
-        )
-        decision = TTLDecision(
-            ttl_input=ttl_input,
-            ttl_seconds=_DEFAULT_TTL_SECONDS,
-            history_mode=TTLHistoryMode.COLD_START,
-            reason="no completed tool-gap history in Part A fixture",
-        )
-        entry = RetentionEntrySnapshot(decision, True, False, tuple(map(BlockIdentity, block_ids)))
-        self._manager.upsert(entry)
+        terminal_program = False
+        if self._foundation is not None:
+            result = self._foundation.terminal(
+                logical_request_id=logical_id,
+                prefix_id=prefix,
+                block_ids=tuple(map(BlockIdentity, block_ids)),
+                context_token_count=len(native_hashes) * native_hash_block_size,
+                observed_at=observed_at,
+            )
+            terminal_program = result.terminal_program
+            entry = result.entry
+            ttl_input = None if entry is None else entry.ttl_decision.ttl_input
+            decision = None if entry is None else entry.ttl_decision
+        else:
+            ttl_input = TTLInput(
+                program_id=program,
+                request_id=request,
+                prefix_id=prefix,
+                decision_timestamp=observed_at,
+                next_tool_type=None,
+                global_server_gap_samples_seconds=(),
+                tool_server_gap_samples_seconds=(),
+                queue_delay_t_seconds=0.0,
+                eta=1.0,
+                prefill_reload_seconds=0.01,
+                default_ttl_seconds=_DEFAULT_TTL_SECONDS,
+                server_gap_history_provenance=InputProvenance(InputSource.OBSERVED),
+                queue_delay_provenance=InputProvenance(InputSource.OBSERVED),
+                eta_provenance=InputProvenance(
+                    InputSource.APPROXIMATED, "fully memoryful cold start"
+                ),
+                prefill_reload_provenance=InputProvenance(
+                    InputSource.APPROXIMATED, "frozen bounded prefill profile"
+                ),
+                default_ttl_provenance=InputProvenance(
+                    InputSource.APPROXIMATED, "explicit cold-start TTL"
+                ),
+            )
+            decision = TTLDecision(
+                ttl_input=ttl_input,
+                ttl_seconds=_DEFAULT_TTL_SECONDS,
+                history_mode=TTLHistoryMode.COLD_START,
+                reason="no completed tool-gap history in Part A fixture",
+            )
+            entry = RetentionEntrySnapshot(
+                decision,
+                True,
+                False,
+                tuple(map(BlockIdentity, block_ids)),
+            )
+            self._manager.upsert(entry)
         chain_id = f"{program.value}:{prefix.canonical_value}"
         self._registry.observe(
             A2NativeChainSnapshot(chain_id, block_ids, native_hashes, native_hash_process_id)
         )
-        self._registry.observe_retention_entries((entry,))
+        if entry is not None:
+            self._registry.observe_retention_entries((entry,))
         event_index = len(self.event_source.snapshot())
         self._depth.observe_chain(
             (program.value, prefix.canonical_value),
@@ -590,6 +724,8 @@ class Phase5EProductionIntegration:
                 "payload": lifecycle_payload,
             }
         )
+        if terminal_program:
+            return
         self._terminal_records[prefix.canonical_value] = {
             "program_id": program.value,
             "request_id": logical_id,
@@ -598,6 +734,7 @@ class Phase5EProductionIntegration:
             "native_hashes": list(native_hashes),
             "excluded_hashless_tail_block_ids": list(hashless_tail_block_ids),
             "native_hash_process_id": native_hash_process_id,
+            "context_token_count": len(native_hashes) * native_hash_block_size,
             "observed_at": observed_at,
             "event_index": event_index,
             "ttl_input": ttl_input,
@@ -688,6 +825,111 @@ class Phase5EProductionIntegration:
         event_index = len(self.event_source.snapshot())
         timestamp = self._clock.now()
         candidates = [str(row["prefix_id"]) for row in ttl_rows]  # type: ignore[index]
+        if self._foundation is not None:
+            runtime_events = tuple(self.event_source.snapshot())
+            server_samples = list(
+                self._foundation.runtime.server_gap_history.global_samples()
+            )
+            queue_samples = list(
+                self._foundation.runtime.queue_delay_history.recent_samples()
+            )
+            eta_value, eta_provenance = self._foundation.runtime.eta_history.eta()
+
+            def refs(*event_types: str) -> list[str]:
+                return [
+                    f"event:{row['event_index']}"
+                    for row in runtime_events
+                    if row.get("event_type") in event_types
+                ]
+
+            server_refs = refs("REQUEST_ARRIVED") if server_samples else []
+            queue_refs = refs("EVICTED_REQUEST_QUEUE_DELAY_RECORDED")
+            eta_refs = refs("ETA_HISTORY_PROGRAM_RECORDED")
+            prefill_payload: dict[str, object] = {
+                "provider_id": "PHASE5_DIAGNOSTIC_APPROXIMATED_CONSTANT_0P01_V1",
+                "diagnostic_contract_id": self._foundation.contract["contract_id"],
+                "diagnostic_contract_sha256": self._foundation.contract["file_sha256"],
+                "observed_context_token_counts": [
+                    int(record["context_token_count"])
+                    for record in self._terminal_records.values()
+                ],
+                "estimate_seconds": 0.01,
+                "provenance": "APPROXIMATED",
+                "cuda_profile_measured": False,
+                "provider_query_event_refs": refs(
+                    "PREFILL_RELOAD_PROVIDER_QUERIED"
+                ),
+            }
+            histories_payload: dict[str, object] = {
+                "server_gap": {
+                    "samples": server_samples,
+                    "provenance": (
+                        "OBSERVED" if server_samples else "EXPLICIT_COLD_START"
+                    ),
+                    "reason": (
+                        "NO_COMPLETED_SERVER_GAPS" if not server_samples else None
+                    ),
+                    "source_event_refs": server_refs,
+                },
+                "queue_delay": {
+                    "value": (
+                        sum(queue_samples) / len(queue_samples)
+                        if queue_samples
+                        else 0.0
+                    ),
+                    "provenance": (
+                        "OBSERVED" if queue_samples else "EXPLICIT_COLD_START"
+                    ),
+                    "reason": (
+                        "NO_EVICTED_REQUEST_QUEUE_DELAY"
+                        if not queue_samples
+                        else None
+                    ),
+                    "source_event_refs": queue_refs,
+                },
+                "eta": {
+                    "value": eta_value,
+                    "provenance": (
+                        "OBSERVED"
+                        if eta_provenance.source is InputSource.OBSERVED
+                        else "APPROXIMATED"
+                    ),
+                    "reason": eta_provenance.reason,
+                    "source_event_refs": eta_refs,
+                },
+            }
+        else:
+            prefill_payload = {
+                "model": PREFILL_MODEL,
+                "model_revision": PREFILL_REVISION,
+                "tokenizer_revision": PREFILL_REVISION,
+                "profile_path": PREFILL_PROFILE_PATH,
+                "profile_sha256": PREFILL_PROFILE_SHA256,
+                "protocol_revision": PREFILL_PROTOCOL_REVISION,
+                "query_token_count": 1984,
+                "estimate_seconds": 0.01,
+                "provenance": "APPROXIMATED",
+            }
+            histories_payload = {
+                "server_gap": {
+                    "samples": [],
+                    "provenance": "EXPLICIT_COLD_START",
+                    "reason": "NO_COMPLETED_TOOL_GAPS",
+                    "source_event_refs": [],
+                },
+                "queue_delay": {
+                    "value": 0.0,
+                    "provenance": "EXPLICIT_COLD_START",
+                    "reason": "NO_EVICTED_REQUEST_QUEUE_DELAY",
+                    "source_event_refs": [],
+                },
+                "eta": {
+                    "value": 1.0,
+                    "provenance": "APPROXIMATED",
+                    "reason": "FULLY_MEMORYFUL_COLD_START",
+                    "source_event_refs": [],
+                },
+            }
         payload: dict[str, object] = {
             "schema_version": SCHEMA_VERSION,
             "evidence_scope": "LIVE_NATIVE_PRE_PRESSURE_G9",
@@ -711,37 +953,8 @@ class Phase5EProductionIntegration:
             "a3_candidate_ids": candidates,
             "ttl_inputs": ttl_rows,
             "retention_entries": retention_rows,
-            "prefill": {
-                "model": PREFILL_MODEL,
-                "model_revision": PREFILL_REVISION,
-                "tokenizer_revision": PREFILL_REVISION,
-                "profile_path": PREFILL_PROFILE_PATH,
-                "profile_sha256": PREFILL_PROFILE_SHA256,
-                "protocol_revision": PREFILL_PROTOCOL_REVISION,
-                "query_token_count": 1984,
-                "estimate_seconds": 0.01,
-                "provenance": "APPROXIMATED",
-            },
-            "histories": {
-                "server_gap": {
-                    "samples": [],
-                    "provenance": "EXPLICIT_COLD_START",
-                    "reason": "NO_COMPLETED_TOOL_GAPS",
-                    "source_event_refs": [],
-                },
-                "queue_delay": {
-                    "value": 0.0,
-                    "provenance": "EXPLICIT_COLD_START",
-                    "reason": "NO_EVICTED_REQUEST_QUEUE_DELAY",
-                    "source_event_refs": [],
-                },
-                "eta": {
-                    "value": 1.0,
-                    "provenance": "APPROXIMATED",
-                    "reason": "FULLY_MEMORYFUL_COLD_START",
-                    "source_event_refs": [],
-                },
-            },
+            "prefill": prefill_payload,
+            "histories": histories_payload,
             "prefix_chain": chain_rows,
             "lifecycle": [
                 {
@@ -764,7 +977,11 @@ class Phase5EProductionIntegration:
                 "same_decision_boundary": True,
                 "temporal_order_valid": True,
                 "no_future_information": True,
-                "prefill_profile_hash_valid": True,
+                **(
+                    {"prefill_provider_invoked": True}
+                    if self._foundation is not None
+                    else {"prefill_profile_hash_valid": True}
+                ),
                 "prefix_block_hash_depth_consistent": True,
                 "cold_start_explicit": True,
             },
@@ -961,7 +1178,10 @@ class Phase5EProductionIntegration:
             self.finalize_pending_physical_outcome()
 
     def observe_native_eviction(self, block_id: BlockIdentity) -> None:
-        self._delegate.observe_native_eviction(block_id)
+        if self._foundation is not None:
+            self._foundation.block_evicted(block_id)
+        else:
+            self._delegate.observe_native_eviction(block_id)
         self._registry.observe_eviction(block_id.block_id)
         if self._pending_plan is None or "expected" not in self._pending_plan:
             return
@@ -1386,6 +1606,7 @@ def build_phase5_calibration_production_integration(
     event_source: Phase5ERuntimeEventSource,
     *,
     system_id: str,
+    foundation_mode: str = "CACHE_ONLY_HISTORICAL",
 ) -> Phase5EProductionIntegration:
     """Build an exact project-side Calibration policy without fallback."""
 
@@ -1393,4 +1614,5 @@ def build_phase5_calibration_production_integration(
         event_source,
         system_id=system_id,
         execution_role="SWE_CALIBRATION",
+        foundation_mode=foundation_mode,
     )

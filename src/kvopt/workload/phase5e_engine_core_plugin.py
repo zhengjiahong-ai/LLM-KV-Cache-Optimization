@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from kvopt.continuum.clock import SystemMonotonicClock
 from kvopt.profiling.phase5_candidate_exposure import evaluate_run_candidate_exposure
 
+from .phase5_a0_full_system_foundation import load_diagnostic_contract
 from .phase5_asyncllm_adapter import PinnedNativeBlockPoolPressureExecutor
 from .phase5_native_async import NativePressureAllocationRequest
 from .phase5_system_runtime import validate_system_runtime_identity
@@ -181,6 +182,20 @@ def _install(core: object, contract: Mapping[str, object]) -> dict[str, object]:
     if not isinstance(run_id, str) or not run_id:
         raise Phase5EngineCorePluginError("EngineCore run identity is missing")
     system_id = str(contract.get("system_id", "A3_SUFFIX"))
+    foundation_mode = str(
+        contract.get("foundation_mode", "CACHE_ONLY_HISTORICAL")
+    )
+    if foundation_mode == "FULL_SYSTEM_DIAGNOSTIC_V1":
+        diagnostic = load_diagnostic_contract()
+        if (
+            contract.get("a0_diagnostic_contract_id")
+            != diagnostic["contract_id"]
+            or contract.get("a0_diagnostic_contract_sha256")
+            != diagnostic["file_sha256"]
+        ):
+            raise Phase5EngineCorePluginError(
+                "Full-system diagnostic contract binding differs"
+            )
     if calibration:
         policy_id = str(contract.get("policy_id", ""))
         validate_system_runtime_identity(
@@ -197,7 +212,11 @@ def _install(core: object, contract: Mapping[str, object]) -> dict[str, object]:
         raise Phase5EngineCorePluginError("request identity prefix is missing")
     source = Phase5ERuntimeEventSource()
     integration = (
-        build_phase5_calibration_production_integration(source, system_id=system_id)
+        build_phase5_calibration_production_integration(
+            source,
+            system_id=system_id,
+            foundation_mode=foundation_mode,
+        )
         if calibration
         else build_phase5e_production_integration(source)
     )

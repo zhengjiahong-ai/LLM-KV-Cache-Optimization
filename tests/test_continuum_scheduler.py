@@ -4,7 +4,7 @@ import sys
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -267,6 +267,21 @@ class _SchedulerRuntime:
         return tuple(self._candidates[request_id] for request_id in request_ids)
 
 
+class _DiagnosticSchedulerRuntime(_SchedulerRuntime):
+    def __init__(self, candidates: tuple[SchedulingCandidate, ...]) -> None:
+        super().__init__(candidates)
+        self.orders: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+        self.admitted: list[tuple[str, ...]] = []
+
+    def scheduler_order_observed(
+        self, candidate_ids: tuple[str, ...], ordered_ids: tuple[str, ...]
+    ) -> None:
+        self.orders.append((candidate_ids, ordered_ids))
+
+    def scheduler_admitted(self, request_ids: tuple[str, ...]) -> None:
+        self.admitted.append(request_ids)
+
+
 class _FixedPolicy:
     def __init__(self, ordered_ids: tuple[RequestIdentity, ...]) -> None:
         self.ordered_ids = ordered_ids
@@ -411,3 +426,30 @@ def test_scheduler_controlled_reorders_exact_fcfs_request_objects(
         candidate for candidate in policy.calls[-1] if candidate.request_id == REQUEST_C
     )
     assert preempted_candidate.is_preempted_waiting is True
+
+
+def test_controlled_diagnostic_uses_native_scheduler_output_for_admission(
+    fake_scheduler_vllm,
+) -> None:
+    requests = [_Request(REQUEST_A.value), _Request(REQUEST_B.value)]
+
+    def native_schedule(scheduler):
+        scheduled = scheduler.waiting.pop_request()
+        return SimpleNamespace(
+            scheduled_new_reqs=[SimpleNamespace(req_id=scheduled.request_id)]
+        )
+
+    _Scheduler.schedule = native_schedule
+    scheduler = _Scheduler(requests)
+    runtime = _DiagnosticSchedulerRuntime(_scheduler_candidates()[:2])
+    policy = _FixedPolicy((REQUEST_B, REQUEST_A))
+    _install_scheduler_hook(
+        mode=SchedulerMode.CONTROLLED,
+        runtime=runtime,
+        policy=policy,
+    )
+    scheduler.schedule()
+    assert runtime.orders == [
+        ((REQUEST_A.value, REQUEST_B.value), (REQUEST_B.value, REQUEST_A.value))
+    ]
+    assert runtime.admitted == [(REQUEST_B.value,)]

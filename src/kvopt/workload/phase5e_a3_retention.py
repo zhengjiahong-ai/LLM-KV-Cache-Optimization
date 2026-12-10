@@ -218,25 +218,59 @@ class A3RetentionInputManifest:
             raise Phase5EG9Error("A3 candidates and retention entries differ")
 
         prefill = _mapping(payload.get("prefill"), "prefill")
-        expected_prefill = {
-            "model": PREFILL_MODEL,
-            "model_revision": PREFILL_REVISION,
-            "tokenizer_revision": PREFILL_REVISION,
-            "profile_path": PREFILL_PROFILE_PATH,
-            "profile_sha256": PREFILL_PROFILE_SHA256,
-            "protocol_revision": PREFILL_PROTOCOL_REVISION,
-            "provenance": "APPROXIMATED",
-        }
-        if any(prefill.get(key) != expected for key, expected in expected_prefill.items()):
-            raise Phase5EG9Error("wrong frozen 1.5B Prefill Reload profile")
-        query_tokens = prefill.get("query_token_count")
-        if (
-            isinstance(query_tokens, bool)
-            or not isinstance(query_tokens, int)
-            or not (1024 <= query_tokens <= 32256)
+        if prefill.get("provider_id") == (
+            "PHASE5_DIAGNOSTIC_APPROXIMATED_CONSTANT_0P01_V1"
         ):
-            raise Phase5EG9Error("Prefill Reload query is outside the frozen grid")
-        _number(prefill.get("estimate_seconds"), "Prefill Reload estimate")
+            if (
+                prefill.get("diagnostic_contract_id")
+                != "Phase5-A0-Full-System-Diagnostic-v1"
+                or prefill.get("provenance") != "APPROXIMATED"
+                or prefill.get("cuda_profile_measured") is not False
+                or prefill.get("estimate_seconds") != 0.01
+            ):
+                raise Phase5EG9Error("diagnostic PrefillReload binding differs")
+            provider_refs = _unique_texts(
+                prefill.get("provider_query_event_refs"),
+                "PrefillReload provider query event refs",
+            )
+            query_tokens = _sequence(
+                prefill.get("observed_context_token_counts"),
+                "observed context token counts",
+            )
+            if not query_tokens or any(
+                isinstance(value, bool) or not isinstance(value, int) or value <= 0
+                for value in query_tokens
+            ):
+                raise Phase5EG9Error(
+                    "diagnostic PrefillReload lacks observed context token counts"
+                )
+            if len(provider_refs) != len(query_tokens):
+                raise Phase5EG9Error(
+                    "diagnostic PrefillReload queries and observations differ"
+                )
+        else:
+            expected_prefill = {
+                "model": PREFILL_MODEL,
+                "model_revision": PREFILL_REVISION,
+                "tokenizer_revision": PREFILL_REVISION,
+                "profile_path": PREFILL_PROFILE_PATH,
+                "profile_sha256": PREFILL_PROFILE_SHA256,
+                "protocol_revision": PREFILL_PROTOCOL_REVISION,
+                "provenance": "APPROXIMATED",
+            }
+            if any(
+                prefill.get(key) != expected
+                for key, expected in expected_prefill.items()
+            ):
+                raise Phase5EG9Error("wrong frozen 1.5B Prefill Reload profile")
+            query_tokens = prefill.get("query_token_count")
+            if (
+                isinstance(query_tokens, bool)
+                or not isinstance(query_tokens, int)
+                or not (1024 <= query_tokens <= 32256)
+            ):
+                raise Phase5EG9Error("Prefill Reload query is outside the frozen grid")
+            _number(prefill.get("estimate_seconds"), "Prefill Reload estimate")
         _validate_histories(payload.get("histories"))
 
         chain_rows = _sequence(payload.get("prefix_chain"), "prefix_chain")
@@ -311,10 +345,15 @@ class A3RetentionInputManifest:
             "same_decision_boundary",
             "temporal_order_valid",
             "no_future_information",
-            "prefill_profile_hash_valid",
             "prefix_block_hash_depth_consistent",
             "cold_start_explicit",
         }
+        required_checks.add(
+            "prefill_provider_invoked"
+            if prefill.get("provider_id")
+            == "PHASE5_DIAGNOSTIC_APPROXIMATED_CONSTANT_0P01_V1"
+            else "prefill_profile_hash_valid"
+        )
         if set(checks) != required_checks or any(checks[name] is not True for name in checks):
             raise Phase5EG9Error("manifest completeness checks are not all true")
         expected_hash = canonical_sha256(

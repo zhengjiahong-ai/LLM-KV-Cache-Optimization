@@ -1,0 +1,38 @@
+{
+  "schema_version": "phase5.a0_full_system_diagnostic.v1",
+  "status": "M1_APPROVED",
+  "contract_id": "Phase5-A0-Full-System-Diagnostic-v1",
+  "cold_start": {
+    "default_ttl_seconds": 30.0,
+    "provenance": "APPROXIMATED",
+    "reason": "M1-approved Phase 5 diagnostic cold-start fallback; not the Phase 1B T_default derivation"
+  },
+  "prefill_reload": {
+    "provider_id": "PHASE5_DIAGNOSTIC_APPROXIMATED_CONSTANT_0P01_V1",
+    "estimate_seconds": 0.01,
+    "provenance": "APPROXIMATED",
+    "requires_observed_context_token_count": true,
+    "cuda_profile_measured": false
+  },
+  "history": {
+    "duration_history_threshold": 100,
+    "queue_delay_window_size": 100,
+    "eligible_queue_delay_requires_observed_kv_eviction": true,
+    "missing_tool_type": "UNAVAILABLE",
+    "missing_tool_type_allows_tool_specific_history": false
+  },
+  "scheduler": {
+    "mode": "CONTROLLED",
+    "policy": "ContinuumSchedulingPolicy",
+    "native_preemption_unchanged": true,
+    "native_bookkeeping_owner": "VLLM_NATIVE_SCHEDULER"
+  },
+  "systems": {
+    "shared_foundation": ["CONTINUUM_ADAPTED", "A3_SUFFIX"],
+    "allowed_difference": "FROZEN_ENTRY_RELEASE_SELECTION_POLICY_ONLY",
+    "runtime_state_shared_across_runs": false
+  },
+  "gpu_execution_authorized_after_gates": true,
+  "maximum_gpu_runs": 8,
+  "historical_archives_mutable": false
+}

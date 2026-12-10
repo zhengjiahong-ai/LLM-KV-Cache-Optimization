@@ -1,0 +1,74 @@
+{
+  "schema_version": "phase5.a0_full_system_conformance.v1",
+  "contract_id": "Phase5-A0-Full-System-Diagnostic-v1",
+  "status": "PARTIAL_CONFORMANCE",
+  "gpu_execution_performed": false,
+  "historical_archives_modified": false,
+  "gates": {
+    "diagnostic_contract_binding": {
+      "cpu_status": "PASS",
+      "native_runtime_status": "NOT_PROVEN",
+      "evidence": [
+        "configs/phase5/phase5-a0-full-system-diagnostic-v1.json",
+        "tests/test_phase5_a0_full_system_foundation.py"
+      ]
+    },
+    "dynamic_ttl_call_path": {
+      "cpu_status": "PASS",
+      "native_runtime_status": "NOT_PROVEN",
+      "runtime_event_types": ["TTL_HISTORY_INPUT_OBSERVED", "TTL_DECISION_OBSERVED"]
+    },
+    "cold_start_fallback": {
+      "cpu_status": "PASS",
+      "native_runtime_status": "NOT_PROVEN",
+      "expected_seconds": 30.0
+    },
+    "empirical_history_branch": {
+      "cpu_status": "PASS_100_101_BOUNDARY",
+      "native_runtime_status": "NOT_PROVEN",
+      "history_injection_used_for_gpu_claim": false
+    },
+    "prefill_reload_provider": {
+      "cpu_status": "PASS",
+      "native_runtime_status": "NOT_PROVEN",
+      "provider_id": "PHASE5_DIAGNOSTIC_APPROXIMATED_CONSTANT_0P01_V1",
+      "source": "APPROXIMATED",
+      "cuda_profile_measured": false,
+      "runtime_event_type": "PREFILL_RELOAD_PROVIDER_QUERIED"
+    },
+    "history_wiring": {
+      "cpu_status": "PASS",
+      "native_runtime_status": "NOT_PROVEN",
+      "queue_delay_requires_observed_eviction": true,
+      "tool_type_inference_prohibited": true
+    },
+    "program_aware_scheduler": {
+      "cpu_status": "PASS_MOCK_NATIVE_SCHEDULER_OUTPUT",
+      "native_runtime_status": "NOT_PROVEN",
+      "runtime_event_types": [
+        "PHASE5_PROGRAM_AWARE_SCHEDULER_ORDER",
+        "PHASE5_PROGRAM_AWARE_ADMISSION_OBSERVED"
+      ]
+    },
+    "retention_pressure_physical_outcome": {
+      "cpu_status": "PASS_EXISTING_REGRESSION",
+      "native_runtime_status": "NOT_PROVEN_FOR_REPAIRED_FOUNDATION",
+      "native_block_pool_owner_changed": false
+    },
+    "a0_a3_shared_foundation": {
+      "cpu_status": "PASS",
+      "native_runtime_status": "NOT_PROVEN",
+      "allowed_difference": "FROZEN_ENTRY_RELEASE_SELECTION_POLICY_ONLY"
+    },
+    "event_index_g9_pressure_binding": {
+      "cpu_status": "PASS_EXISTING_REGRESSION",
+      "native_runtime_status": "NOT_PROVEN_FOR_REPAIRED_FOUNDATION"
+    }
+  },
+  "cpu_tests": {
+    "focused": "113 passed",
+    "full_repository": "2605 passed, 16 skipped, 1 dirty-worktree authorization test deselected",
+    "clean_checkout_rerun_required": true
+  },
+  "gpu_gate": "CLOSED_UNTIL_NATIVE_RUNTIME_CONFORMANCE"
+}

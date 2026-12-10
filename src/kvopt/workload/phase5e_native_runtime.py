@@ -18,14 +18,15 @@ from functools import wraps
 from pathlib import Path
 
 from kvopt.continuum.clock import Clock
-from kvopt.continuum.config import RetentionMode
+from kvopt.continuum.config import RetentionMode, SchedulerMode
+from kvopt.continuum.scheduler import ContinuumSchedulingPolicy
 from kvopt.continuum.types import ProgramIdentity, RequestIdentity
 from kvopt.profiling.experiment_events import ExperimentEvent
 from kvopt.runtime.vllm.continuum_observation import (
     ObservationAvailability,
     snapshot_request_blocks,
 )
-from kvopt.runtime.vllm.observer import install_retention_hook
+from kvopt.runtime.vllm.observer import install_retention_hook, install_scheduler_hook
 
 from .phase5_dva_native_provider import (
     install_production_provider,
@@ -372,6 +373,12 @@ def install_phase5e_a3_runtime(
             integration=integration,
             clock=clock,
         )
+        if getattr(integration, "foundation_mode", None) == "FULL_SYSTEM_DIAGNOSTIC_V1":
+            install_scheduler_hook(
+                mode=SchedulerMode.CONTROLLED,
+                runtime=integration,
+                policy=ContinuumSchedulingPolicy(),
+            )
     except BaseException:
         if terminal_owner is not None and terminal_original is not None:
             _restore_terminal_snapshot_hook(terminal_owner, terminal_original)
@@ -483,6 +490,12 @@ def install_phase5_calibration_runtime(
             integration=integration,
             clock=clock,
         )
+        if getattr(integration, "foundation_mode", None) == "FULL_SYSTEM_DIAGNOSTIC_V1":
+            install_scheduler_hook(
+                mode=SchedulerMode.CONTROLLED,
+                runtime=integration,
+                policy=ContinuumSchedulingPolicy(),
+            )
     except BaseException:
         if observation_owner is not None and observation_original is not None:
             _restore_native_request_observation_hook(
@@ -505,6 +518,18 @@ def install_phase5_calibration_runtime(
         "native_execution_architecture": "ENGINE_CORE_PLUGIN_UTILITY_RPC_V1",
         "native_request_observation": (
             "PROJECT_KV_CACHE_MANAGER_GET_COMPUTED_BLOCKS"
+        ),
+        "foundation_mode": getattr(integration, "foundation_mode", None),
+        "program_aware_scheduler": (
+            "CONTROLLED_CONTINUUM_POLICY"
+            if getattr(integration, "foundation_mode", None)
+            == "FULL_SYSTEM_DIAGNOSTIC_V1"
+            else "NOT_INSTALLED"
+        ),
+        "foundation_report": (
+            dict(integration._foundation.report())
+            if getattr(integration, "_foundation", None) is not None
+            else None
         ),
     }
     event_source._mark_installed(report, integration)

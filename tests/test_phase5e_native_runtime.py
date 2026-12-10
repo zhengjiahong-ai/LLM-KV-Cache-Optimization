@@ -23,6 +23,8 @@ class _Integration:
     def __init__(self, source: Phase5ERuntimeEventSource) -> None:
         self.event_source = source
         self.snapshots = []
+        self.foundation_mode = "CACHE_ONLY_HISTORICAL"
+        self._foundation = None
 
     def apply_pressure(self, **_kwargs: object) -> None:
         return None
@@ -476,3 +478,47 @@ def test_calibration_runtime_installs_dva_selector(
     )
     assert report["system_id"] == "DVA_ER_V1"
     assert calls[0]["mode"] is RetentionMode.CONTROLLED
+
+
+def test_full_system_diagnostic_installs_controlled_scheduler_hook(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    core, scheduler, manager, block_pool = _ownership()
+    source = Phase5ERuntimeEventSource()
+    integration = _Integration(source)
+    integration.system_id = "CONTINUUM_ADAPTED"
+    integration.policy_id = "PROJECT_A0_FROZEN"
+    integration.foundation_mode = "FULL_SYSTEM_DIAGNOSTIC_V1"
+    integration._foundation = SimpleNamespace(
+        report=lambda: {"contract_id": "Phase5-A0-Full-System-Diagnostic-v1"}
+    )
+    monkeypatch.setattr(runtime, "validate_pinned_vllm_source_identity", dict)
+    monkeypatch.setattr(runtime, "install_retention_hook", lambda **_kwargs: None)
+    monkeypatch.setattr(runtime, "install_production_provider", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        runtime,
+        "_install_terminal_snapshot_hook",
+        lambda **_kwargs: (type(scheduler), scheduler._free_request),
+    )
+    scheduler_calls = []
+    monkeypatch.setattr(
+        runtime,
+        "install_scheduler_hook",
+        lambda **kwargs: scheduler_calls.append(kwargs),
+    )
+    report = install_phase5_calibration_runtime(
+        system_id="CONTINUUM_ADAPTED",
+        engine_core=core,
+        scheduler=scheduler,
+        kv_cache_manager=manager,
+        block_pool=block_pool,
+        integration=integration,
+        clock=FakeClock(),
+        event_source=source,
+    )
+    assert scheduler_calls[0]["mode"].value == "controlled"
+    assert scheduler_calls[0]["runtime"] is integration
+    assert report["program_aware_scheduler"] == "CONTROLLED_CONTINUUM_POLICY"
+    assert report["foundation_report"]["contract_id"] == (
+        "Phase5-A0-Full-System-Diagnostic-v1"
+    )

@@ -192,6 +192,15 @@ async def install_project_calibration_runtime(
                 str(row["request_id"]): str(row["program_id"])
                 for row in request_rows
             },
+            "foundation_mode": run_contract.get(
+                "foundation_mode", "CACHE_ONLY_HISTORICAL"
+            ),
+            "a0_diagnostic_contract_id": run_contract.get(
+                "a0_diagnostic_contract_id"
+            ),
+            "a0_diagnostic_contract_sha256": run_contract.get(
+                "a0_diagnostic_contract_sha256"
+            ),
         }
     )
     report = evidence.runtime_installation_report()
