@@ -40,6 +40,8 @@
       "cpu_status": "PASS",
       "native_runtime_status": "NOT_PROVEN",
       "queue_delay_requires_observed_eviction": true,
+      "queue_delay_identity_scope": "FROZEN_SUCCESSOR_OF_EVICTED_PREDECESSOR_PREFIX",
+      "queue_delay_binding_event": "EVICTED_PREFIX_FOLLOWUP_QUEUE_DELAY_BOUND",
       "tool_type_inference_prohibited": true
     },
     "program_aware_scheduler": {

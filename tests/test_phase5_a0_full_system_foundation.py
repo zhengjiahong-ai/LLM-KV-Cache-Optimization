@@ -130,8 +130,8 @@ def test_terminal_program_does_not_leave_retention_entry() -> None:
     assert len(foundation.runtime.eta_history.completed_programs()) == 1
 
 
-def test_queue_delay_requires_observed_prior_kv_eviction() -> None:
-    foundation, clock, _sink = _foundation()
+def test_queue_delay_requires_observed_predecessor_prefix_eviction() -> None:
+    foundation, clock, sink = _foundation()
     foundation.request_arrived("p1:r1")
     foundation.terminal(
         logical_request_id="p1:r1",
@@ -148,6 +148,20 @@ def test_queue_delay_requires_observed_prior_kv_eviction() -> None:
     samples = foundation.runtime.queue_delay_history.samples()
     assert len(samples) == 1
     assert samples[0] == 3.0
+    binding = next(
+        event
+        for event in sink.snapshot()
+        if event.event_type == "EVICTED_PREFIX_FOLLOWUP_QUEUE_DELAY_BOUND"
+    )
+    payload = binding.payload.to_dict()
+    assert payload["followup_request_id"] == "p1:r2"
+    assert payload["eligible_prefixes"] == [
+        {
+            "prefix_id": "prefix-1",
+            "predecessor_request_id": "p1:r1",
+            "evicted_block_ids": [1],
+        }
+    ]
 
 
 def test_native_queue_without_eviction_is_not_ttl_queue_history() -> None:

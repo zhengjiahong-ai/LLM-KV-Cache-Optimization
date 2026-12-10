@@ -18,7 +18,8 @@ The diagnostic path now:
    physical-eviction integration;
 3. consumes workload-supplied Program and Request identities;
 4. records real request arrival, Native admission, server-gap, completed
-   Program ETA and eviction-qualified queue-delay observations;
+   Program ETA and queue delay only for the frozen successor of a request whose
+   retained reusable Prefix has an observed physical Block eviction;
 5. records real terminal Prefix/Block associations and context token counts;
 6. invokes the existing `estimate_ttl()` path through `RuntimeCoordinator`;
 7. calls an explicit M1-approved 0.01-second approximate PrefillReload
@@ -76,6 +77,7 @@ Covered behavior includes:
 - terminal Program cleanup and ETA update;
 - server-gap history transition;
 - eviction-qualified queue-delay recording;
+- predecessor Prefix/Block eviction to exact frozen follow-up binding;
 - rejection of ordinary Native queue duration as TTL queue history;
 - A0/A3 shared Foundation configuration;
 - diagnostic G9 binding to actual Provider calls and current History state;
@@ -97,6 +99,8 @@ be rerun after the repair commit in a clean checkout.
 | `EMPIRICAL_HISTORY_BRANCH` | PASS at synthetic 100/101 boundary | NOT_PROVEN |
 
 CPU-created history is not presented as real GPU history.
+Cold-start G9 PASS proves input binding only; it does not prove that the
+empirical history branch executed.
 
 ## Remaining gates
 

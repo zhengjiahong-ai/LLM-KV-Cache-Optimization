@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 from kvopt.continuum.clock import Clock
@@ -118,6 +119,7 @@ class Phase5A0FullSystemFoundation:
         if not isinstance(history, Mapping) or not isinstance(cold_start, Mapping):
             raise Phase5A0FoundationError("diagnostic contract sections are malformed")
         self.contract = contract
+        self._event_sink = event_sink
         self.provider = Phase5ApproximatePrefillReloadProvider(
             event_sink=event_sink,
             clock=clock,
@@ -138,7 +140,13 @@ class Phase5A0FullSystemFoundation:
         self._arrived: set[str] = set()
         self._admitted: set[str] = set()
         self._arrival_timestamp: dict[str, float] = {}
-        self._programs_with_evicted_kv: set[ProgramIdentity] = set()
+        self._next_request_by_request: dict[str, str] = {}
+        self._evicted_prefixes_by_followup: dict[
+            str, dict[PrefixIdentity, set[BlockIdentity]]
+        ] = {}
+        self._predecessor_by_followup_prefix: dict[
+            tuple[str, PrefixIdentity], str
+        ] = {}
         self._scheduler_call_count = 0
 
     @property
@@ -154,10 +162,19 @@ class Phase5A0FullSystemFoundation:
         if set(ordered_request_ids) != set(program_by_request):
             raise Phase5A0FoundationError("request order and Program map differ")
         self._program_by_request = dict(program_by_request)
-        last_by_program: dict[ProgramIdentity, str] = {}
+        requests_by_program: dict[ProgramIdentity, list[str]] = {}
         for request_id in ordered_request_ids:
-            last_by_program[program_by_request[request_id]] = request_id
-        self._terminal_request_ids = set(last_by_program.values())
+            requests_by_program.setdefault(program_by_request[request_id], []).append(
+                request_id
+            )
+        self._next_request_by_request = {
+            current: following
+            for requests in requests_by_program.values()
+            for current, following in pairwise(requests)
+        }
+        self._terminal_request_ids = {
+            requests[-1] for requests in requests_by_program.values()
+        }
 
     def request_arrived(self, logical_request_id: str) -> None:
         program = self._program(logical_request_id)
@@ -187,7 +204,10 @@ class Phase5A0FullSystemFoundation:
         self.runtime.handle(
             RequestAdmitted(program, RequestIdentity(logical_request_id), timestamp)
         )
-        if program in self._programs_with_evicted_kv:
+        evicted_prefixes = self._evicted_prefixes_by_followup.pop(
+            logical_request_id, {}
+        )
+        if evicted_prefixes:
             self.runtime.record_queue_delay(
                 EvictedRequestQueueDelayRecord(
                     program_id=program,
@@ -196,7 +216,44 @@ class Phase5A0FullSystemFoundation:
                     admission_timestamp=timestamp,
                 )
             )
-            self._programs_with_evicted_kv.remove(program)
+            from kvopt.profiling.experiment_events import ExperimentEvent
+
+            self._event_sink.emit(
+                ExperimentEvent.create(
+                    event_type="EVICTED_PREFIX_FOLLOWUP_QUEUE_DELAY_BOUND",
+                    timestamp=timestamp,
+                    clock_domain="continuum_lifecycle",
+                    source="phase5.a0_diagnostic.queue_delay_eligibility",
+                    program_id=program,
+                    request_id=RequestIdentity(logical_request_id),
+                    payload={
+                        "followup_request_id": logical_request_id,
+                        "eligible_prefixes": [
+                            {
+                                "prefix_id": prefix.canonical_value,
+                                "predecessor_request_id": (
+                                    self._predecessor_by_followup_prefix.pop(
+                                        (logical_request_id, prefix)
+                                    )
+                                ),
+                                "evicted_block_ids": [
+                                    block.block_id for block in sorted(
+                                        blocks, key=lambda value: value.block_id
+                                    )
+                                ],
+                            }
+                            for prefix, blocks in sorted(
+                                evicted_prefixes.items(),
+                                key=lambda item: item[0].canonical_value,
+                            )
+                        ],
+                        "eligibility": (
+                            "FROZEN_SUCCESSOR_OF_REQUEST_WITH_OBSERVED_"
+                            "REUSABLE_PREFIX_BLOCK_EVICTION"
+                        ),
+                    },
+                )
+            )
         self._admitted.add(logical_request_id)
 
     def scheduler_candidates(
@@ -253,13 +310,22 @@ class Phase5A0FullSystemFoundation:
         return TerminalDecision(prefix_id, entry, terminal_program)
 
     def block_evicted(self, block_id: BlockIdentity) -> None:
-        affected_programs = {
-            entry.program_id
+        affected_entries = tuple(
+            entry
             for entry in self.retention.planning_snapshots()
             if block_id in entry.block_ids
-        }
+        )
         self.runtime.handle(BlockEvicted(block_id, self._clock.now()))
-        self._programs_with_evicted_kv.update(affected_programs)
+        for entry in affected_entries:
+            predecessor = entry.ttl_decision.request_id.value
+            followup = self._next_request_by_request.get(predecessor)
+            if followup is None:
+                continue
+            by_prefix = self._evicted_prefixes_by_followup.setdefault(followup, {})
+            by_prefix.setdefault(entry.prefix_id, set()).add(block_id)
+            self._predecessor_by_followup_prefix[(followup, entry.prefix_id)] = (
+                predecessor
+            )
 
     def report(self) -> Mapping[str, object]:
         return {
