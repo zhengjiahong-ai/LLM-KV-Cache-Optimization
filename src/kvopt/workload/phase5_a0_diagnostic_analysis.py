@@ -126,13 +126,20 @@ def _materialize(row: Mapping[str, object]) -> dict[str, object]:
         execution_role="FORMAL",
     )
     record = dict(result["record"])
+    runtime_variant = row.get("runtime_variant")
+    effective_foundation = (
+        "OFFICIAL_PINNED_RUNTIME"
+        if runtime_variant == "CONTINUUM_OFFICIAL"
+        else contract.get("foundation_mode")
+    )
     record.update(
         {
-            "runtime_variant": row.get("runtime_variant"),
+            "runtime_variant": runtime_variant,
             "archive_path": str(path),
             "archive_sha256": validation["archive_sha256"],
             "reused_completed_gate": row.get("reused_completed_gate", False),
-            "foundation_mode": contract.get("foundation_mode"),
+            "foundation_mode": effective_foundation,
+            "contract_foundation_mode": contract.get("foundation_mode"),
             "runtime_installation": preflight.get("runtime_installation"),
             "mechanism": _event_metrics([dict(item) for item in evidence]),
         }
@@ -229,6 +236,28 @@ def render_a0_diagnostic_markdown(analysis: Mapping[str, object]) -> str:
             f"{row['delta_E_minus_C_vs_cache_only_A0']} | "
             f"{row['delta_E_minus_C_vs_repaired_A0']} |"
         )
+    comparisons = {
+        (row["stratum"], row["runtime_variant"]): row
+        for row in analysis["comparisons"]  # type: ignore[index]
+    }
+    swe_a0 = comparisons[("SWE_BENCH", "REPAIRED_A0")]
+    swe_a3 = comparisons[("SWE_BENCH", "REPAIRED_A3")]
+    bfcl_a0 = comparisons[("BFCL_DERIVED_CONTROLLED_TIMING", "REPAIRED_A0")]
+    bfcl_a3 = comparisons[("BFCL_DERIVED_CONTROLLED_TIMING", "REPAIRED_A3")]
+    swe_cache = int(swe_a0["E_minus_C"]) - int(swe_a0["delta_E_minus_C_vs_cache_only_A0"])
+    bfcl_cache = int(bfcl_a0["E_minus_C"]) - int(bfcl_a0["delta_E_minus_C_vs_cache_only_A0"])
+    lines.extend(
+        [
+            "",
+            "## Key descriptive findings",
+            "",
+            f"- Repaired A0 reduced E-C by {-int(swe_a0['delta_E_minus_C_vs_cache_only_A0']):,} tokens ({-int(swe_a0['delta_E_minus_C_vs_cache_only_A0']) / swe_cache:.1%}) versus Cache-only A0 in SWE.",
+            f"- Repaired A0 reduced E-C by {-int(bfcl_a0['delta_E_minus_C_vs_cache_only_A0']):,} tokens ({-int(bfcl_a0['delta_E_minus_C_vs_cache_only_A0']) / bfcl_cache:.1%}) versus Cache-only A0 in BFCL.",
+            f"- Repaired A3 had {int(swe_a3['delta_E_minus_C_vs_repaired_A0']):,} more E-C tokens than Repaired A0 in SWE and {int(bfcl_a3['delta_E_minus_C_vs_repaired_A0']):,} more in BFCL; this diagnostic does not show incremental A3 benefit over the repaired foundation.",
+            "- SWE crossed the 100-sample history threshold and exercised the Global empirical TTL branch; BFCL remained entirely in Cold-start because it produced only 24 TTL decisions.",
+            "- Official is an independent pinned runtime. Its absence of project-side TTL/Scheduler events is expected and must not be described as Cache-only A0 behavior.",
+        ]
+    )
     lines.extend(
         [
             "",

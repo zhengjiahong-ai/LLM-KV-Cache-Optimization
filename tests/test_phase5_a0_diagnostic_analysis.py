@@ -59,7 +59,28 @@ def test_report_labels_diagnostic_boundary() -> None:
                 "E_minus_C": 10,
                 "delta_E_minus_C_vs_cache_only_A0": -2,
                 "delta_E_minus_C_vs_repaired_A0": 0,
-            }
+            },
+            {
+                "stratum": "SWE_BENCH",
+                "runtime_variant": "REPAIRED_A3",
+                "E_minus_C": 11,
+                "delta_E_minus_C_vs_cache_only_A0": -1,
+                "delta_E_minus_C_vs_repaired_A0": 1,
+            },
+            {
+                "stratum": "BFCL_DERIVED_CONTROLLED_TIMING",
+                "runtime_variant": "REPAIRED_A0",
+                "E_minus_C": 20,
+                "delta_E_minus_C_vs_cache_only_A0": -5,
+                "delta_E_minus_C_vs_repaired_A0": 0,
+            },
+            {
+                "stratum": "BFCL_DERIVED_CONTROLLED_TIMING",
+                "runtime_variant": "REPAIRED_A3",
+                "E_minus_C": 22,
+                "delta_E_minus_C_vs_cache_only_A0": -3,
+                "delta_E_minus_C_vs_repaired_A0": 2,
+            },
         ],
         "records": [
             {
@@ -73,3 +94,4 @@ def test_report_labels_diagnostic_boundary() -> None:
     assert "not new Formal inference" in report
     assert "REPAIRED_A0" in report
     assert "-2" in report
+    assert "Key descriptive findings" in report
