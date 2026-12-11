@@ -17,6 +17,11 @@ Gate and also counts as Run 1/8. It is `SWE_G05 / Repaired A0 / Repeat 1`.
 - `PASS_NATIVE_RUNTIME_CONFORMANCE`: archive Run 1 and continue Runs 2–8.
 - `FAIL_CLOSED`: stop immediately; do not start Run 2 and do not retry Run 1.
 
+If the first Run itself has an immutable PASS archive but an offline Gate-mapping
+defect stops the Campaign, an M1-authorized replacement may import that exact
+archive, recompute the corrected Gate read-only, and resume at Run 2. This is a
+completed-prefix resume, not a retry of Run 1.
+
 The remaining order is Repaired A3, historical Cache-only A0, and Official for
 SWE_G05, followed by the same four arms for BFCL_DERIVED_G04.
 

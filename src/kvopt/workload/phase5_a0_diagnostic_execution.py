@@ -321,7 +321,7 @@ def evaluate_native_runtime_conformance(
         "native_admission": "PHASE5_PROGRAM_AWARE_ADMISSION_OBSERVED",
         "selection_plan": "NATIVE_ENTRY_RELEASE_SELECTION_PLAN",
         "physical_outcome": "NATIVE_ENTRY_RELEASE_PHYSICAL_OUTCOME",
-        "pressure_binding": "PHASE5E_G9_ACTUAL_PRESSURE_BINDING",
+        "pressure_binding": "PHASE5_CALIBRATION_NATIVE_PRESSURE_BOUNDARY",
     }
     checks = {name: event in event_types for name, event in required.items()}
     checks.update(
@@ -348,13 +348,13 @@ def evaluate_native_runtime_conformance(
     cold = any(
         row.get("event_type") == "TTL_DECISION_OBSERVED"
         and isinstance(row.get("payload"), Mapping)
-        and row["payload"].get("history_mode") == "COLD_START"
+        and str(row["payload"].get("history_mode", "")).lower() == "cold_start"
         for row in native_evidence
     )
     empirical = any(
         row.get("event_type") == "TTL_DECISION_OBSERVED"
         and isinstance(row.get("payload"), Mapping)
-        and row["payload"].get("history_mode") in {"GLOBAL", "TOOL_SPECIFIC"}
+        and str(row["payload"].get("history_mode", "")).lower() in {"global", "tool_specific"}
         for row in native_evidence
     )
     status = "PASS_NATIVE_RUNTIME_CONFORMANCE" if all(checks.values()) else "FAIL_CLOSED"

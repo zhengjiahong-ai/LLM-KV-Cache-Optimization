@@ -64,6 +64,56 @@ def _installation_report(archive: Path) -> dict[str, object]:
     return dict(value["runtime_installation"])
 
 
+def validate_completed_gate_archive(
+    *,
+    archive: Path,
+    first_plan_row: Mapping[str, object],
+    diagnostic_contract_sha256: object,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Validate and re-evaluate one immutable PASS first-Run archive read-only."""
+
+    archive = archive.resolve()
+    validation = validate_phase5_evidence_archive(archive)
+    run_contract = _archive_json(archive, "run-contract.json")
+    run_result = _archive_json(archive, "run.json")
+    if (
+        validation.get("status") != "PASS"
+        or not isinstance(run_contract, Mapping)
+        or not isinstance(run_result, Mapping)
+        or run_result.get("status") != "PASS"
+        or run_contract.get("run_id") != first_plan_row.get("run_id")
+        or run_contract.get("system_id") != first_plan_row.get("system_id")
+        or run_contract.get("group_id") != first_plan_row.get("group_id")
+        or run_contract.get("runtime_variant") != "REPAIRED_A0"
+        or run_contract.get("foundation_mode") != "FULL_SYSTEM_DIAGNOSTIC_V1"
+        or run_contract.get("a0_diagnostic_contract_sha256") != diagnostic_contract_sha256
+    ):
+        raise Phase5A0DiagnosticExecutionError(
+            "completed first-Run archive identity or status differs"
+        )
+    gate = evaluate_native_runtime_conformance(
+        _native_evidence(archive), _installation_report(archive)
+    )
+    if gate.get("status") != "PASS_NATIVE_RUNTIME_CONFORMANCE":
+        raise Phase5A0DiagnosticExecutionError(
+            "completed first-Run archive does not pass corrected Native gate"
+        )
+    gate_record = {
+        **gate,
+        "source": "IMMUTABLE_COMPLETED_FIRST_RUN_ARCHIVE",
+        "archive_path": str(archive),
+        "archive_sha256": validation["archive_sha256"],
+    }
+    completed_record = {
+        "run_id": first_plan_row["run_id"],
+        "archive_path": str(archive),
+        "archive_sha256": validation["archive_sha256"],
+        "internal_manifest_sha256": validation["internal_manifest_sha256"],
+        "reused_as_completed_native_gate": True,
+    }
+    return gate_record, completed_record
+
+
 def run_a0_diagnostic_campaign(
     *,
     repository: Path,
@@ -77,6 +127,7 @@ def run_a0_diagnostic_campaign(
     project_python: Path,
     official_python: Path,
     ninja_bin_directory: Path,
+    completed_gate_archive: Path | None = None,
 ) -> dict[str, object]:
     repository = repository.resolve()
     manifest = _load(execution_manifest.resolve())
@@ -99,20 +150,37 @@ def run_a0_diagnostic_campaign(
     rows = plan.get("runs")
     if not isinstance(rows, list) or len(rows) != len(DIAGNOSTIC_MATRIX):
         raise Phase5A0DiagnosticExecutionError("diagnostic matrix is not eight runs")
+    completed: list[dict[str, object]] = []
+    start_position = 0
+    gate_record: dict[str, object] | None = None
+    if completed_gate_archive is not None:
+        first = rows[0]
+        assert isinstance(first, Mapping)
+        gate_record, completed_record = validate_completed_gate_archive(
+            archive=completed_gate_archive,
+            first_plan_row=first,
+            diagnostic_contract_sha256=manifest.get("diagnostic_contract_sha256"),
+        )
+        completed.append(completed_record)
+        start_position = 1
     ledger: dict[str, object] = {
         "schema_version": "phase5.a0_full_system_diagnostic_serial_campaign.v1",
-        "status": "RUNNING_NATIVE_GATE",
+        "status": (
+            "RUNNING_AFTER_NATIVE_GATE_PASS" if start_position == 1 else "RUNNING_NATIVE_GATE"
+        ),
         "git_sha": head,
-        "completed": [],
-        "pending_run_ids": [row.get("run_id") for row in rows if isinstance(row, Mapping)],
-        "native_runtime_conformance_gate": None,
+        "completed": completed,
+        "pending_run_ids": [
+            row.get("run_id") for row in rows[start_position:] if isinstance(row, Mapping)
+        ],
+        "native_runtime_conformance_gate": gate_record,
         "failed": None,
         "automatic_retry_allowed": False,
         "ninja_executable": str(ninja),
     }
     _write(ledger_path, ledger)
     runner = repository / "scripts/spikes/run_phase5_formal.py"
-    for position, row in enumerate(rows, 1):
+    for position, row in enumerate(rows[start_position:], start=start_position + 1):
         if not isinstance(row, Mapping):
             raise Phase5A0DiagnosticExecutionError("diagnostic plan row is malformed")
         run_id = str(row["run_id"])
@@ -215,4 +283,4 @@ def run_a0_diagnostic_campaign(
     return ledger
 
 
-__all__ = ["run_a0_diagnostic_campaign"]
+__all__ = ["run_a0_diagnostic_campaign", "validate_completed_gate_archive"]

@@ -10,6 +10,9 @@ import os
 import subprocess
 from pathlib import Path
 
+from kvopt.workload.phase5_a0_diagnostic_campaign import (
+    validate_completed_gate_archive,
+)
 from kvopt.workload.phase5_a0_diagnostic_execution import (
     materialize_diagnostic_run_contract,
 )
@@ -34,6 +37,7 @@ def main() -> int:
     parser.add_argument("--authorization", type=Path, required=True)
     parser.add_argument("--input-index", type=Path, required=True)
     parser.add_argument("--ninja-bin-directory", type=Path, required=True)
+    parser.add_argument("--completed-gate-archive", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     repository = args.repository.resolve()
@@ -75,6 +79,17 @@ def main() -> int:
             )
         except Exception as error:  # noqa: BLE001
             failures.append(f"{row.get('run_id')}: {error!r}")
+    completed_gate: dict[str, object] | None = None
+    if args.completed_gate_archive is not None:
+        try:
+            first = plan["runs"][0]
+            completed_gate, _ = validate_completed_gate_archive(
+                archive=args.completed_gate_archive,
+                first_plan_row=first,
+                diagnostic_contract_sha256=manifest.get("diagnostic_contract_sha256"),
+            )
+        except Exception as error:  # noqa: BLE001
+            failures.append(f"COMPLETED_NATIVE_GATE_ARCHIVE: {error!r}")
     result = {
         "schema_version": "phase5.a0_full_system_diagnostic_preflight.v1",
         "status": "PASS_READY_FOR_FIRST_NATIVE_GATE_RUN" if not failures else "FAIL_CLOSED",
@@ -89,6 +104,7 @@ def main() -> int:
         "authorization_consumed": False,
         "automatic_retry_allowed": False,
         "ninja_executable": str(ninja),
+        "completed_native_gate": completed_gate,
         "failures": failures,
     }
     args.output.resolve().write_text(

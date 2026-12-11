@@ -26,6 +26,7 @@ def main() -> int:
         "ninja-bin-directory",
     ):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--completed-gate-archive", type=Path)
     args = parser.parse_args()
     result = run_a0_diagnostic_campaign(
         repository=args.repository,
@@ -39,6 +40,7 @@ def main() -> int:
         project_python=args.project_python,
         official_python=args.official_python,
         ninja_bin_directory=args.ninja_bin_directory,
+        completed_gate_archive=args.completed_gate_archive,
     )
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

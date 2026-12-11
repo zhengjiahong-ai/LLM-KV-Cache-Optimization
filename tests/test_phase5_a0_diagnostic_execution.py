@@ -146,7 +146,7 @@ def test_native_gate_accepts_real_cold_start_without_empirical_branch() -> None:
         "PHASE5_PROGRAM_AWARE_ADMISSION_OBSERVED",
         "NATIVE_ENTRY_RELEASE_SELECTION_PLAN",
         "NATIVE_ENTRY_RELEASE_PHYSICAL_OUTCOME",
-        "PHASE5E_G9_ACTUAL_PRESSURE_BINDING",
+        "PHASE5_CALIBRATION_NATIVE_PRESSURE_BOUNDARY",
     )
     rows = [
         {
@@ -167,7 +167,40 @@ def test_native_gate_accepts_real_cold_start_without_empirical_branch() -> None:
         },
     )
     assert result["status"] == "PASS_NATIVE_RUNTIME_CONFORMANCE"
+    assert result["ttl_validation"]["COLD_START_FALLBACK"] == "PASS"
     assert result["ttl_validation"]["EMPIRICAL_HISTORY_BRANCH"] == "NOT_PROVEN"
+
+
+def test_native_gate_recognizes_lowercase_global_empirical_history() -> None:
+    event_types = (
+        "PREFILL_RELOAD_PROVIDER_QUERIED",
+        "TTL_DECISION_OBSERVED",
+        "PHASE5_PROGRAM_AWARE_SCHEDULER_ORDER",
+        "PHASE5_PROGRAM_AWARE_ADMISSION_OBSERVED",
+        "NATIVE_ENTRY_RELEASE_SELECTION_PLAN",
+        "NATIVE_ENTRY_RELEASE_PHYSICAL_OUTCOME",
+        "PHASE5_CALIBRATION_NATIVE_PRESSURE_BOUNDARY",
+    )
+    rows = [
+        {
+            "event_index": index,
+            "event_type": event,
+            "payload": ({"history_mode": "global"} if event == "TTL_DECISION_OBSERVED" else {}),
+        }
+        for index, event in enumerate(event_types)
+    ]
+    result = evaluate_native_runtime_conformance(
+        rows,
+        {
+            "foundation_mode": "FULL_SYSTEM_DIAGNOSTIC_V1",
+            "same_engine_core": True,
+            "native_objects_cross_process": False,
+            "control_transport": "ASYNCMPLCLIENT_UTILITY_RPC",
+            "program_aware_scheduler": "CONTROLLED_CONTINUUM_POLICY",
+        },
+    )
+    assert result["status"] == "PASS_NATIVE_RUNTIME_CONFORMANCE"
+    assert result["ttl_validation"]["EMPIRICAL_HISTORY_BRANCH"] == "PASS"
 
 
 def test_native_gate_fails_without_physical_outcome() -> None:
