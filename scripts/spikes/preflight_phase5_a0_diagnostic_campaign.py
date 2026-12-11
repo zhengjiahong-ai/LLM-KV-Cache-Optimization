@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -32,6 +33,7 @@ def main() -> int:
     parser.add_argument("--campaign-plan", type=Path, required=True)
     parser.add_argument("--authorization", type=Path, required=True)
     parser.add_argument("--input-index", type=Path, required=True)
+    parser.add_argument("--ninja-bin-directory", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     repository = args.repository.resolve()
@@ -56,6 +58,9 @@ def main() -> int:
         failures.append("WORKTREE_NOT_CLEAN")
     if head != manifest.get("git_sha"):
         failures.append("HEAD_MISMATCH")
+    ninja = args.ninja_bin_directory.resolve() / "ninja"
+    if not ninja.is_file() or not os.access(ninja, os.X_OK):
+        failures.append("NINJA_EXECUTABLE_NOT_AVAILABLE")
     contracts: list[dict[str, object]] = []
     for row in plan.get("runs", []):
         try:
@@ -83,6 +88,7 @@ def main() -> int:
         "gpu_initialized": False,
         "authorization_consumed": False,
         "automatic_retry_allowed": False,
+        "ninja_executable": str(ninja),
         "failures": failures,
     }
     args.output.resolve().write_text(

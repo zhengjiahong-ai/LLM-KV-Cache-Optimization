@@ -23,6 +23,7 @@ def main() -> int:
         "ledger",
         "project-python",
         "official-python",
+        "ninja-bin-directory",
     ):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
@@ -37,6 +38,7 @@ def main() -> int:
         ledger_path=args.ledger,
         project_python=args.project_python,
         official_python=args.official_python,
+        ninja_bin_directory=args.ninja_bin_directory,
     )
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

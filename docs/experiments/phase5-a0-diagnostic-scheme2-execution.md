@@ -5,6 +5,10 @@
 Engineering implementation complete. GPU execution remains bound to an exact
 authorization record and a passing GPU-free preflight.
 
+The GPU-free preflight also requires an explicit executable Ninja directory.
+The serial launcher prepends this directory to every EngineCore Run environment
+so FlashInfer JIT warmup cannot depend on an incidental interactive-shell PATH.
+
 ## Frozen execution rule
 
 The first of the fixed eight diagnostic Runs is the Native Runtime Conformance

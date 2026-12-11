@@ -76,6 +76,7 @@ def run_a0_diagnostic_campaign(
     ledger_path: Path,
     project_python: Path,
     official_python: Path,
+    ninja_bin_directory: Path,
 ) -> dict[str, object]:
     repository = repository.resolve()
     manifest = _load(execution_manifest.resolve())
@@ -89,6 +90,12 @@ def run_a0_diagnostic_campaign(
     ).stdout.strip()
     if dirty or head != manifest.get("git_sha") or head != auth.get("git_sha"):
         raise Phase5A0DiagnosticExecutionError("diagnostic HEAD/worktree preflight failed")
+    ninja_bin_directory = ninja_bin_directory.resolve()
+    ninja = ninja_bin_directory / "ninja"
+    if not ninja.is_file() or not os.access(ninja, os.X_OK):
+        raise Phase5A0DiagnosticExecutionError(
+            "diagnostic Campaign requires an executable ninja before GPU initialization"
+        )
     rows = plan.get("runs")
     if not isinstance(rows, list) or len(rows) != len(DIAGNOSTIC_MATRIX):
         raise Phase5A0DiagnosticExecutionError("diagnostic matrix is not eight runs")
@@ -101,6 +108,7 @@ def run_a0_diagnostic_campaign(
         "native_runtime_conformance_gate": None,
         "failed": None,
         "automatic_retry_allowed": False,
+        "ninja_executable": str(ninja),
     }
     _write(ledger_path, ledger)
     runner = repository / "scripts/spikes/run_phase5_formal.py"
@@ -128,6 +136,7 @@ def run_a0_diagnostic_campaign(
                     if system_id == "CONTINUUM_OFFICIAL"
                     else "kvopt_phase5_engine_core"
                 ),
+                "PATH": f"{ninja_bin_directory}{os.pathsep}{environment.get('PATH', '')}",
             }
         )
         print(f"[Phase5 A0 Diagnostic {position}/8] START {run_id}", flush=True)
